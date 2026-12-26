@@ -23,10 +23,10 @@ export class CameraManager {
   private desiredRadius = 7.2;
   private currentTarget = new Vector3(0, 1.4, 0);
 
-  private readonly minRadius = 3.6;
-  private readonly maxRadius = 15.0;
-  private readonly minBeta = 0.45;
-  private readonly maxBeta = 1.48;
+  private readonly minRadius = 3.2;
+  private readonly maxRadius = 16.0;
+  private minBeta = 0.45;
+  private maxBeta = 1.48;
 
   private colliderMeshes: AbstractMesh[] = [];
   private targetHeightOffset = 1.55;
@@ -61,24 +61,32 @@ export class CameraManager {
   public applyGameProfile(profile: CameraGameProfile): void {
     switch (profile) {
       case 'gilli-danda':
-        this.desiredRadius = 7.2;
-        this.targetBeta = 1.22;
-        this.targetHeightOffset = 1.55;
+        this.desiredRadius = 6.8;
+        this.targetBeta = 1.24;
+        this.targetHeightOffset = 1.48;
+        this.minBeta = 0.55;
+        this.maxBeta = 1.48;
         break;
       case 'kancha':
-        this.desiredRadius = 6.35;
-        this.targetBeta = 1.05;
-        this.targetHeightOffset = 1.42;
+        this.desiredRadius = 4.6;
+        this.targetBeta = 1.08;
+        this.targetHeightOffset = 0.35;
+        this.minBeta = 0.52;
+        this.maxBeta = 1.42;
         break;
       case 'lagori':
-        this.desiredRadius = 8.4;
-        this.targetBeta = 1.12;
-        this.targetHeightOffset = 1.52;
+        this.desiredRadius = 6.4;
+        this.targetBeta = 1.24;
+        this.targetHeightOffset = 1.55;
+        this.minBeta = 0.58;
+        this.maxBeta = 1.48;
         break;
       case 'kite-flying':
-        this.desiredRadius = 10.8;
-        this.targetBeta = 0.98;
-        this.targetHeightOffset = 1.65;
+        this.desiredRadius = 8.2;
+        this.targetBeta = 1.88; // Look upward from behind rooftop flyer toward the sky & kite
+        this.targetHeightOffset = 2.1;
+        this.minBeta = 0.85;
+        this.maxBeta = 2.35;
         break;
     }
     this.camera.radius = this.desiredRadius;
@@ -131,11 +139,27 @@ export class CameraManager {
     this.targetAlpha = -yaw - Math.PI / 2;
   }
 
+  /** Instantly place the rig behind the player (e.g. on spawn / reset). */
+  public snapBehind(playerPos: Vector3, yaw: number): void {
+    this.alignBehindYaw(yaw);
+    this.currentTarget.set(
+      playerPos.x,
+      playerPos.y + this.targetHeightOffset,
+      playerPos.z
+    );
+    this.camera.alpha = this.targetAlpha;
+    this.camera.beta = this.targetBeta;
+    this.camera.radius = this.desiredRadius;
+    this.camera.setTarget(this.currentTarget);
+  }
+
   public update(
     dt: number,
     playerPos: Vector3,
     gilliPos: Vector3,
-    isChargingSwing: boolean
+    isChargingSwing: boolean,
+    interestPoint?: Vector3 | null,
+    interestWeight = 0.38
   ): void {
     const lerpFactor = Math.min(1, dt * 8.5);
 
@@ -162,7 +186,7 @@ export class CameraManager {
     }
 
     // Standard third-person follow or swing-charge framing
-    const desiredTarget = new Vector3(
+    let desiredTarget = new Vector3(
       playerPos.x,
       playerPos.y + this.targetHeightOffset,
       playerPos.z
@@ -173,10 +197,18 @@ export class CameraManager {
 
     if (this.mode === 'swing' || isChargingSwing) {
       // Slight over-the-shoulder zoom-in during swing charge for precision
-      effectiveRadius = Math.max(this.minRadius, this.desiredRadius * 0.82);
-      effectiveBeta = Math.min(this.maxBeta, Math.max(0.95, this.targetBeta));
+      effectiveRadius = Math.max(this.minRadius, this.desiredRadius * 0.86);
+      effectiveBeta = Math.min(this.maxBeta, Math.max(0.92, this.targetBeta));
       const right = this.getRightXZ();
-      desiredTarget.addInPlace(right.scale(0.55));
+      desiredTarget.addInPlace(right.scale(0.45));
+    }
+
+    if (interestPoint) {
+      desiredTarget = Vector3.Lerp(
+        desiredTarget,
+        interestPoint,
+        Math.max(0, Math.min(1, interestWeight))
+      );
     }
 
     this.currentTarget = Vector3.Lerp(this.currentTarget, desiredTarget, lerpFactor);
@@ -192,10 +224,11 @@ export class CameraManager {
     );
     this.camera.radius += (safeRadius - this.camera.radius) * Math.min(1, dt * 12);
 
-    // Never clip under ground
+    // Never clip under ground (allow lower camera when looking up at a kite)
     this.camera.setTarget(this.currentTarget);
-    if (this.camera.position.y < 0.45) {
-      this.camera.position.y = 0.45;
+    const minCamY = this.maxBeta > Math.PI / 2 ? 0.65 : 0.45;
+    if (this.camera.position.y < minCamY) {
+      this.camera.position.y = minCamY;
     }
   }
 

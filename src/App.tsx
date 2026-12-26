@@ -69,9 +69,17 @@ export const App: React.FC = () => {
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   useEffect(() => {
-    setIsTouchDevice(
-      'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 780
-    );
+    const detect = () => {
+      const coarse =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+      setIsTouchDevice(
+        coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 820
+      );
+    };
+    detect();
+    window.addEventListener('resize', detect);
+    return () => window.removeEventListener('resize', detect);
   }, []);
 
   const showMobileControls =
@@ -268,6 +276,7 @@ export const App: React.FC = () => {
             <GameHUD
               hud={hud}
               showControlsHint={settings.showControlsHint && !showMobileControls}
+              isMobileLayout={showMobileControls}
               onPause={handlePause}
               onReset={handleResetAttempt}
               onOpenTutorial={() => {

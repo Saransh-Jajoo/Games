@@ -29,11 +29,7 @@ import {
   IGameInstance,
   UnifiedHUDState,
 } from '../../platform/types';
-import {
-  computeLagoriRoundScore,
-  countScatteredStones,
-  getStartingLivesForRuleSet,
-} from './lagoriRules';
+import { computeLagoriRoundScore, getStartingLivesForRuleSet } from './lagoriRules';
 import { MultiplayerClient } from '../../multiplayer/MultiplayerClient';
 
 export interface LagoriGameOptions {
@@ -102,10 +98,11 @@ export class LagoriGame implements IGameInstance {
 
   private towerAwakened = false;
   private ballInFlight = false;
-  private scatterCheckDelay = 0;
 
   private readonly bounds = { minX: -18, maxX: 18, minZ: -18, maxZ: 18 };
-  private readonly towerCenter = new Vector3(0, 0.4, 0);
+  private readonly throwLineZ = -8.2;
+  private readonly towerCenter = new Vector3(0, 0.72, 0);
+  private readonly stackPad = new Vector3(0, 0.35, 0);
 
   constructor(options: LagoriGameOptions) {
     this.options = options;
@@ -134,9 +131,10 @@ export class LagoriGame implements IGameInstance {
       this.options.customization,
       {
         shadowGenerator: this.shadowGenerator,
-        spawnPos: new Vector3(0, 0, -9.2),
+        spawnPos: new Vector3(0, 0, -8.9),
       }
     );
+    this.player.setPositionAndYaw(new Vector3(0, 0, -8.9), 0);
 
     if (this.options.mode === 'ai' || this.options.mode === 'challenge') {
       this.aiDefender = new CharacterModel(
@@ -162,8 +160,9 @@ export class LagoriGame implements IGameInstance {
     this.cameraManager = new CameraManager(this.sceneManager.scene);
     this.cameraManager.applyGameProfile('lagori');
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
-    this.cameraManager.alignBehindYaw(0);
+    this.cameraManager.snapBehind(this.player.getPosition(), 0);
     this.syncStackedStones(true);
+    this.attachBallToPlayer();
 
     this.inputManager = new InputManager(this.options.canvas, {
       onLift: () => this.player.triggerJump(),
@@ -279,12 +278,12 @@ export class LagoriGame implements IGameInstance {
       mesh.material = createStylizedPBR(scene, `stoneMat_${i}`, stoneColors[i], 0.88);
       this.shadowGenerator?.addShadowCaster(mesh, true);
 
-      const agg = this.physicsManager.createBody(mesh, PhysicsShapeType.BOX, {
-        mass: 0.52 - i * 0.035,
-        friction: 0.78,
-        restitution: 0.18,
-        linearDamping: 0.22,
-        angularDamping: 0.35,
+      const agg = this.physicsManager.createBody(mesh, PhysicsShapeType.CYLINDER, {
+        mass: 0.38 - i * 0.028,
+        friction: 0.72,
+        restitution: 0.12,
+        linearDamping: 0.18,
+        angularDamping: 0.28,
         motionType: PhysicsMotionType.ANIMATED,
       });
       agg.body.disablePreStep = true;
@@ -305,6 +304,33 @@ export class LagoriGame implements IGameInstance {
       angularDamping: 0.2,
     });
     this.ballAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
+    this.ballAgg.body.disablePreStep = true;
+  }
+
+  private getThrowAimDirection(pPos: Vector3): Vector3 {
+    const camFwd = this.cameraManager.getForwardXZ();
+    const toTower = this.towerCenter.subtract(pPos);
+    toTower.y = 0;
+    if (toTower.lengthSquared() < 0.01) {
+      return camFwd;
+    }
+    toTower.normalize();
+    const blend = this.isCharging ? 0.42 : 0.28;
+    return Vector3.Lerp(camFwd, toTower, blend).normalize();
+  }
+
+  private attachBallToPlayer(charging = false): void {
+    const pPos = this.player.getPosition();
+    const fwd = this.getThrowAimDirection(pPos);
+    const side = new Vector3(fwd.z, 0, -fwd.x);
+    const offset = charging
+      ? fwd.scale(0.35).add(side.scale(-0.22))
+      : fwd.scale(0.18).add(side.scale(-0.28));
+    this.ballAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
+    this.ballAgg.body.disablePreStep = true;
+    this.ballAgg.body.setLinearVelocity(Vector3.Zero());
+    this.ballAgg.body.setAngularVelocity(Vector3.Zero());
+    this.ballMesh.position.copyFrom(pPos.add(new Vector3(0, charging ? 1.28 : 1.05, 0)).add(offset));
   }
 
   private releaseBallThrow(): void {
@@ -315,12 +341,13 @@ export class LagoriGame implements IGameInstance {
     this.throwsUsed += 1;
 
     const pPos = this.player.getPosition();
-    const aimDir = this.cameraManager.getForwardXZ();
-    const launchPos = pPos.add(new Vector3(0, 1.35, 0)).add(aimDir.scale(0.65));
+    const aimDir = this.getThrowAimDirection(pPos);
+    const launchPos = pPos.add(new Vector3(0, 1.32, 0)).add(aimDir.scale(0.55));
 
-    // Gently aim toward the tower elevation
-    const throwDir = aimDir.add(new Vector3(0, 0.14 + (1 - power) * 0.1, 0)).normalize();
-    const speed = 13 + power * 14;
+    const throwDir = aimDir
+      .add(new Vector3(0, 0.11 + power * 0.08, 0))
+      .normalize();
+    const speed = 14 + power * 16;
 
     this.ballAgg.body.setMotionType(PhysicsMotionType.DYNAMIC);
     this.ballAgg.body.disablePreStep = false;
@@ -328,7 +355,6 @@ export class LagoriGame implements IGameInstance {
     this.ballAgg.body.setLinearVelocity(throwDir.scale(speed));
     this.ballAgg.body.setAngularVelocity(new Vector3(6, 2, -4));
     this.ballInFlight = true;
-    this.scatterCheckDelay = 0.12;
 
     this.player.triggerThrow();
     this.audioManager.playSwingWhoosh(power);
@@ -342,7 +368,7 @@ export class LagoriGame implements IGameInstance {
     // If carrying a stone and close to the central stacking pad, place it!
     if (this.carriedStoneIndex !== null) {
       const distToPad = Math.hypot(pPos.x, pPos.z);
-      if (distToPad <= 2.3) {
+      if (distToPad <= 2.75) {
         const stone = this.stones[this.carriedStoneIndex];
         stone.state = 'stacked';
         const stackY = this.stonesRestacked * 0.115 + 0.06;
@@ -372,7 +398,7 @@ export class LagoriGame implements IGameInstance {
 
     // Otherwise pick up the closest scattered stone within 2.5m
     let closest: StoneEntity | null = null;
-    let bestD = 2.6;
+    let bestD = 3.1;
     for (const s of this.stones) {
       if (s.state !== 'scattered') continue;
       const d = Math.hypot(pPos.x - s.mesh.position.x, pPos.z - s.mesh.position.z);
@@ -467,15 +493,13 @@ export class LagoriGame implements IGameInstance {
     this.aiThrowCooldown = 2.4;
     this.towerAwakened = false;
     this.ballInFlight = false;
-    this.scatterCheckDelay = 0;
 
-    this.player.setPositionAndYaw(new Vector3(0, 0, -9.2), 0);
+    this.player.setPositionAndYaw(new Vector3(0, 0, -8.9), 0);
     this.aiDefender?.setPositionAndYaw(new Vector3(0, 0, 8.5), Math.PI);
 
     this.syncStackedStones(true);
-
-    this.ballAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
-    this.ballMesh.position.set(0.45, 1.1, -8.8);
+    this.cameraManager?.snapBehind(this.player.getPosition(), 0);
+    this.attachBallToPlayer();
     this.showBanner('LAGORI — 7 STONES', 'Hold & release Left Click to break the stack!', 2.0);
     this.emitHUD();
   }
@@ -483,7 +507,7 @@ export class LagoriGame implements IGameInstance {
   private syncStackedStones(kinematicLock: boolean): void {
     let yCursor = 0;
     for (const s of this.stones) {
-      s.state = 'stacked';
+      if (s.state !== 'stacked') continue;
       const y = yCursor + s.height / 2 + 0.005;
       s.mesh.position.set(0, y, 0);
       s.mesh.rotationQuaternion = null;
@@ -499,26 +523,63 @@ export class LagoriGame implements IGameInstance {
     }
   }
 
-  private wakeStoneTower(): void {
-    if (this.towerAwakened) return;
+  private scatterTowerFromBallHit(impactPos: Vector3, impactSpeed: number): void {
+    if (this.phase !== 'throw' || this.towerAwakened) return;
+
     this.towerAwakened = true;
+    this.ballInFlight = false;
+    const strength = Math.max(4.5, Math.min(14, impactSpeed * 0.55));
+
     for (const s of this.stones) {
       if (s.state !== 'stacked') continue;
+      s.state = 'scattered';
       s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
       s.agg.body.disablePreStep = false;
+
+      const offset = s.mesh.position.clone().subtract(impactPos);
+      offset.y = 0;
+      if (offset.lengthSquared() < 0.02) {
+        offset.set((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4);
+      }
+      offset.normalize();
+      const impulse = offset
+        .scale(strength * (0.75 + Math.random() * 0.55))
+        .add(new Vector3(0, strength * (0.28 + Math.random() * 0.22), 0));
+      s.agg.body.applyImpulse(impulse, s.mesh.position);
     }
+
+    this.phase = 'rebuild';
+    this.stonesRestacked = 0;
+    this.parkBallNearDefender();
+    this.audioManager.playStoneCrash();
+    this.showBanner('TOWER SHATTERED!', 'Collect all 7 stones (E) and rebuild on the glowing pad!', 2.4);
+    this.emitHUD();
   }
 
-  private tryWakeTowerFromBall(): void {
-    if (this.towerAwakened || !this.ballInFlight) return;
+  private checkBallTowerCollision(): void {
+    if (!this.ballInFlight || this.phase !== 'throw') return;
     const bPos = this.ballMesh.position;
     const flatDist = Math.hypot(bPos.x, bPos.z);
     const vel = Vector3.Zero();
     this.ballAgg.body.getLinearVelocityToRef(vel);
     const speed = vel.length();
-    if (flatDist < 2.65 || (flatDist < 4.2 && speed > 6.5)) {
-      this.wakeStoneTower();
+
+    const nearTower = flatDist < 1.35 && bPos.y < 1.35;
+    const hardHit = flatDist < 2.0 && speed > 5.5 && bPos.y < 1.8;
+    if (nearTower || hardHit) {
+      this.scatterTowerFromBallHit(bPos, speed);
     }
+  }
+
+  private tryRecoverMissedThrow(): void {
+    if (!this.ballInFlight || this.phase !== 'throw' || this.towerAwakened) return;
+    const vel = Vector3.Zero();
+    this.ballAgg.body.getLinearVelocityToRef(vel);
+    if (vel.length() > 0.45) return;
+
+    this.ballInFlight = false;
+    this.attachBallToPlayer();
+    this.showBanner('MISSED — TRY AGAIN', 'Step behind the chalk line and charge your throw!', 1.4);
   }
 
   private parkBallNearDefender(): void {
@@ -553,14 +614,22 @@ export class LagoriGame implements IGameInstance {
     const camFwd = this.cameraManager.getForwardXZ();
     const camRight = this.cameraManager.getRightXZ();
 
-    this.player.moveLocal(dt, move.x, move.z, move.isRunning, camFwd, camRight, this.bounds);
+    const throwBounds =
+      this.phase === 'throw'
+        ? { ...this.bounds, minZ: -14.5, maxZ: this.throwLineZ }
+        : this.bounds;
+
+    this.player.moveLocal(dt, move.x, move.z, move.isRunning, camFwd, camRight, throwBounds);
     const pPos = this.player.getPosition();
 
     if (this.phase === 'throw') {
       if (this.isCharging) {
         this.throwPower = Math.min(1.0, this.throwPower + dt * 1.1);
-        const aimPoint = pPos.add(camFwd.scale(6));
+        const aimPoint = pPos.add(this.getThrowAimDirection(pPos).scale(7));
         this.player.facePoint(aimPoint);
+        this.attachBallToPlayer(true);
+      } else if (!this.ballInFlight) {
+        this.attachBallToPlayer(false);
       }
 
       if (!this.towerAwakened) {
@@ -568,30 +637,8 @@ export class LagoriGame implements IGameInstance {
       }
 
       if (this.ballInFlight) {
-        this.tryWakeTowerFromBall();
-        if (this.scatterCheckDelay > 0) {
-          this.scatterCheckDelay -= dt;
-        }
-      }
-
-      if (this.towerAwakened && this.scatterCheckDelay <= 0) {
-        const scatteredCount = countScatteredStones(
-          this.stones.map((s) => ({ x: s.mesh.position.x, y: s.mesh.position.y, z: s.mesh.position.z }))
-        );
-        if (scatteredCount >= 2) {
-          this.phase = 'rebuild';
-          this.stonesRestacked = 0;
-          this.ballInFlight = false;
-          for (const s of this.stones) {
-            s.state = 'scattered';
-            s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
-            s.agg.body.disablePreStep = false;
-          }
-          this.parkBallNearDefender();
-          this.audioManager.playStoneCrash();
-          this.showBanner('TOWER SHATTERED!', 'Collect all 7 stones (E) and rebuild on the glowing pad!', 2.4);
-          this.emitHUD();
-        }
+        this.checkBallTowerCollision();
+        this.tryRecoverMissedThrow();
       }
     } else if (this.phase === 'rebuild') {
       this.timeRemaining = Math.max(0, this.timeRemaining - dt);
@@ -615,13 +662,16 @@ export class LagoriGame implements IGameInstance {
       this.stackPadGlow.isVisible = false;
     }
 
-    const cameraLook =
-      this.phase === 'throw'
-        ? this.towerCenter
-        : this.carriedStoneIndex !== null
-        ? new Vector3(0, 0.35, 0)
-        : this.ballMesh.position;
-    this.cameraManager.update(dt, pPos, cameraLook, this.isCharging);
+    const cameraInterest = this.phase === 'throw' ? this.towerCenter : null;
+    const interestWeight = this.phase === 'throw' ? (this.isCharging ? 0.24 : 0.12) : 0;
+    this.cameraManager.update(
+      dt,
+      pPos,
+      this.towerCenter,
+      this.isCharging,
+      cameraInterest,
+      interestWeight
+    );
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.05) {
@@ -706,10 +756,10 @@ export class LagoriGame implements IGameInstance {
       bannerSubtext: this.bannerSubtext,
       contextualHint:
         this.phase === 'throw'
-          ? 'Aim at the 7-stone tower, Hold & Release LMB to smash it!'
+          ? 'WASD to line up · RMB drag to look · Hold & release LMB (or THROW) at the tower!'
           : this.carriedStoneIndex !== null
-          ? 'Sprint to the glowing center pad and press E to stack the stone!'
-          : 'Run to a scattered stone and press E to pick it up (SPACE to jump-dodge)!',
+          ? 'Sprint to the glowing center pad — E / STACK to place the stone!'
+          : 'Run to a scattered stone — E / PICK UP · SHIFT to sprint · SPACE to jump-dodge!',
       fps: this.sceneManager.getFps(),
       isMatchComplete: this.phase === 'finished',
       matchSummaryTitle: this.wonRound ? 'LAGORI!! Victory!' : 'Tagged Out!',

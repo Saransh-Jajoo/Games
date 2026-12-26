@@ -247,7 +247,7 @@ export class GilliDandaGame implements IGameInstance {
       this.config.playerSpawn.z
     );
     this.player.setPositionAndYaw(spawn, Math.atan2(-spawn.x, -spawn.z));
-    this.cameraManager.alignBehindYaw(0);
+    this.cameraManager.snapBehind(spawn, 0);
   }
 
   private isMyMultiplayerTurn(): boolean {

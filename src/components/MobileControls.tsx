@@ -8,51 +8,94 @@ interface MobileControlsProps {
   inputManager: InputManager | null;
 }
 
-interface GameButtonConfig {
-  topLeftLabel: string;
-  topLeftHoldKey?: string;
-  topRightLabel: string;
-  bottomLeftLabel: string;
-  bottomRightLabel: string;
-  joystickHint: string;
+type ActionKind =
+  | 'interact'
+  | 'cycle-target'
+  | 'lift'
+  | 'reset'
+  | 'charge-swing'
+  | 'hold-key';
+
+interface MobileButtonDef {
+  id: string;
+  label: string;
+  sublabel?: string;
+  variant: 'primary' | 'secondary' | 'utility';
+  kind: ActionKind;
+  holdKey?: string;
 }
 
-function getButtonConfig(gameId: GameId, hud: UnifiedHUDState | null): GameButtonConfig {
+interface GameControlLayout {
+  joystickHint: string;
+  buttons: MobileButtonDef[];
+}
+
+function getGameControlLayout(
+  gameId: GameId,
+  hud: UnifiedHUDState | null
+): GameControlLayout {
   switch (gameId) {
     case 'gilli-danda':
       return {
-        topLeftLabel: 'ALIGN',
-        topRightLabel: 'RESET',
-        bottomLeftLabel: 'LIFT',
-        bottomRightLabel: 'SWING',
         joystickHint: 'MOVE',
+        buttons: [
+          { id: 'align', label: 'ALIGN', variant: 'utility', kind: 'interact' },
+          { id: 'reset', label: 'RESET', variant: 'utility', kind: 'reset' },
+          { id: 'lift', label: 'LIFT', sublabel: 'TAP', variant: 'secondary', kind: 'lift' },
+          { id: 'swing', label: 'SWING', sublabel: 'HOLD', variant: 'primary', kind: 'charge-swing' },
+        ],
       };
+
     case 'kancha':
       return {
-        topLeftLabel: 'TARGET',
-        topRightLabel: 'RESET',
-        bottomLeftLabel: 'AIM',
-        bottomRightLabel: 'FLICK',
         joystickHint: 'AIM',
+        buttons: [
+          { id: 'target', label: 'TARGET', sublabel: 'NEXT', variant: 'secondary', kind: 'cycle-target' },
+          { id: 'reset', label: 'RESET', variant: 'utility', kind: 'reset' },
+          { id: 'flick', label: 'FLICK', sublabel: 'HOLD', variant: 'primary', kind: 'charge-swing' },
+        ],
       };
+
     case 'lagori': {
+      const throwPhase = hud?.phaseLabel?.includes('Phase 1') ?? true;
       const carrying = hud?.secondaryMetricValue === '1 Stone';
+
+      if (throwPhase) {
+        return {
+          joystickHint: 'MOVE',
+          buttons: [
+            { id: 'reset', label: 'RESET', variant: 'utility', kind: 'reset' },
+            { id: 'jump', label: 'JUMP', variant: 'secondary', kind: 'lift' },
+            { id: 'throw', label: 'THROW', sublabel: 'HOLD', variant: 'primary', kind: 'charge-swing' },
+          ],
+        };
+      }
+
       return {
-        topLeftLabel: carrying ? 'STACK' : 'PICK UP',
-        topRightLabel: 'RESET',
-        bottomLeftLabel: 'JUMP',
-        bottomRightLabel: 'THROW',
         joystickHint: 'RUN',
+        buttons: [
+          { id: 'reset', label: 'RESET', variant: 'utility', kind: 'reset' },
+          { id: 'jump', label: 'JUMP', sublabel: 'DODGE', variant: 'secondary', kind: 'lift' },
+          {
+            id: 'interact',
+            label: carrying ? 'STACK' : 'PICK UP',
+            sublabel: 'TAP',
+            variant: 'primary',
+            kind: 'interact',
+          },
+        ],
       };
     }
+
     case 'kite-flying':
       return {
-        topLeftLabel: 'DHEEL',
-        topLeftHoldKey: 'ShiftLeft',
-        topRightLabel: 'RESET',
-        bottomLeftLabel: 'TUG',
-        bottomRightLabel: 'KHEENCH',
         joystickHint: 'STEER',
+        buttons: [
+          { id: 'dheel', label: 'DHEEL', sublabel: 'HOLD', variant: 'utility', kind: 'hold-key', holdKey: 'ShiftLeft' },
+          { id: 'reset', label: 'RESET', variant: 'utility', kind: 'reset' },
+          { id: 'tug', label: 'TUG', sublabel: 'TAP', variant: 'secondary', kind: 'lift' },
+          { id: 'kheench', label: 'KHEENCH', sublabel: 'HOLD', variant: 'primary', kind: 'charge-swing' },
+        ],
       };
   }
 }
@@ -63,167 +106,184 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   inputManager,
 }) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
+  const [pressedIds, setPressedIds] = useState<Record<string, boolean>>({});
+  const joyPointerIdRef = useRef<number | null>(null);
   const joyOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const camPointerIdRef = useRef<number | null>(null);
   const camLastRef = useRef<{ x: number; y: number } | null>(null);
-  const cfg = getButtonConfig(gameId, hud);
 
-  const handleJoyStart = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (!t) return;
+  const layout = getGameControlLayout(gameId, hud);
+
+  const setPressed = (id: string, isDown: boolean) => {
+    setPressedIds((prev) => (prev[id] === isDown ? prev : { ...prev, [id]: isDown }));
+  };
+
+  // --- Virtual Joystick (Pointer Events: works smoothly on touch & hybrid devices) ---
+  const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current !== null) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    joyPointerIdRef.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
     joyOriginRef.current = {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     };
+    updateJoystick(e.clientX, e.clientY);
   };
 
-  const handleJoyMove = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (!t || !joyOriginRef.current) return;
+  const updateJoystick = (clientX: number, clientY: number) => {
+    if (!joyOriginRef.current) return;
+    const dx = clientX - joyOriginRef.current.x;
+    const dy = clientY - joyOriginRef.current.y;
     const maxR = 40;
-    const dx = t.clientX - joyOriginRef.current.x;
-    const dy = t.clientY - joyOriginRef.current.y;
     const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(dist, maxR);
+    const clamped = Math.min(dist, maxR);
     const angle = Math.atan2(dy, dx);
-    const ox = Math.cos(angle) * clampedDist;
-    const oy = Math.sin(angle) * clampedDist;
-
+    const ox = Math.cos(angle) * clamped;
+    const oy = Math.sin(angle) * clamped;
     setKnobOffset({ x: ox, y: oy });
-    inputManager?.setVirtualMove(ox / maxR, -oy / maxR, clampedDist > maxR * 0.8);
+
+    const normX = ox / maxR;
+    const normY = -oy / maxR;
+    inputManager?.setVirtualMove(normX, normY, dist > maxR * 0.78);
   };
 
-  const handleJoyEnd = () => {
+  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    e.preventDefault();
+    updateJoystick(e.clientX, e.clientY);
+  };
+
+  const handleJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    joyPointerIdRef.current = null;
     joyOriginRef.current = null;
     setKnobOffset({ x: 0, y: 0 });
     inputManager?.setVirtualMove(0, 0, false);
   };
 
-  const handleCamStart = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (t) camLastRef.current = { x: t.clientX, y: t.clientY };
+  // --- Camera Drag Pad ---
+  const handleCamDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (camPointerIdRef.current !== null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    camPointerIdRef.current = e.pointerId;
+    camLastRef.current = { x: e.clientX, y: e.clientY };
   };
 
-  const handleCamMove = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (!t || !camLastRef.current) return;
-    const dx = t.clientX - camLastRef.current.x;
-    const dy = t.clientY - camLastRef.current.y;
-    camLastRef.current = { x: t.clientX, y: t.clientY };
-    inputManager?.triggerMobileCameraDelta(dx * 1.4, dy * 1.4);
+  const handleCamMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== camPointerIdRef.current || !camLastRef.current) return;
+    const dx = e.clientX - camLastRef.current.x;
+    const dy = e.clientY - camLastRef.current.y;
+    camLastRef.current = { x: e.clientX, y: e.clientY };
+    inputManager?.triggerMobileCameraDelta(dx * 1.45, dy * 1.45);
   };
 
-  const handleCamEnd = () => {
+  const handleCamUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== camPointerIdRef.current) return;
+    camPointerIdRef.current = null;
     camLastRef.current = null;
+  };
+
+  // --- Action Buttons (Pointer Events: zero double-fires, no stuck holds) ---
+  const handleBtnDown = (btn: MobileButtonDef, e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unavailable
+    }
+    setPressed(btn.id, true);
+
+    switch (btn.kind) {
+      case 'interact':
+        inputManager?.triggerMobileInteract();
+        break;
+      case 'cycle-target':
+        inputManager?.triggerMobileCycleTarget();
+        break;
+      case 'lift':
+        inputManager?.triggerMobileLift();
+        break;
+      case 'reset':
+        inputManager?.triggerMobileReset();
+        break;
+      case 'charge-swing':
+        inputManager?.triggerMobileSwingStart();
+        break;
+      case 'hold-key':
+        if (btn.holdKey) inputManager?.setVirtualKey(btn.holdKey, true);
+        break;
+    }
+  };
+
+  const handleBtnUp = (btn: MobileButtonDef, e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPressed(btn.id, false);
+
+    if (btn.kind === 'charge-swing') {
+      inputManager?.triggerMobileSwingRelease();
+    } else if (btn.kind === 'hold-key' && btn.holdKey) {
+      inputManager?.setVirtualKey(btn.holdKey, false);
+    }
   };
 
   return (
     <div className="mobile-controls-layer">
-      {/* Camera drag area */}
+      {/* Right-half touch drag area for camera look */}
       <div
         className="mobile-cam-pad"
-        onTouchStart={handleCamStart}
-        onTouchMove={handleCamMove}
-        onTouchEnd={handleCamEnd}
+        onPointerDown={handleCamDown}
+        onPointerMove={handleCamMove}
+        onPointerUp={handleCamUp}
+        onPointerCancel={handleCamUp}
       />
 
       {/* Virtual Movement / Aim / Steer Joystick */}
       <div
         className="joystick-base"
-        onTouchStart={handleJoyStart}
-        onTouchMove={handleJoyMove}
-        onTouchEnd={handleJoyEnd}
+        onPointerDown={handleJoyDown}
+        onPointerMove={handleJoyMove}
+        onPointerUp={handleJoyUp}
+        onPointerCancel={handleJoyUp}
       >
         <div
           className="joystick-knob"
           style={{
             transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 10,
-            fontWeight: 800,
-            color: '#1b0f0c',
           }}
         >
-          {cfg.joystickHint}
+          {layout.joystickHint}
         </div>
       </div>
 
       {/* Game-Specific Action Buttons */}
-      <div className="mobile-action-cluster">
-        <button
-          className="mobile-btn small"
-          onTouchStart={(e) => {
-            e.preventDefault();
-            if (cfg.topLeftHoldKey) {
-              inputManager?.setVirtualKey(cfg.topLeftHoldKey, true);
-            } else {
-              inputManager?.triggerMobileInteract();
-            }
-          }}
-          onTouchEnd={(e) => {
-            e.preventDefault();
-            if (cfg.topLeftHoldKey) {
-              inputManager?.setVirtualKey(cfg.topLeftHoldKey, false);
-            }
-          }}
-          onMouseDown={() => {
-            if (cfg.topLeftHoldKey) {
-              inputManager?.setVirtualKey(cfg.topLeftHoldKey, true);
-            }
-          }}
-          onMouseUp={() => {
-            if (cfg.topLeftHoldKey) {
-              inputManager?.setVirtualKey(cfg.topLeftHoldKey, false);
-            }
-          }}
-          onClick={() => {
-            if (!cfg.topLeftHoldKey) {
-              inputManager?.triggerMobileInteract();
-            }
-          }}
-        >
-          {cfg.topLeftLabel}
-        </button>
-
-        <button
-          className="mobile-btn small"
-          onTouchStart={(e) => {
-            e.preventDefault();
-            inputManager?.triggerMobileReset();
-          }}
-          onClick={() => inputManager?.triggerMobileReset()}
-        >
-          {cfg.topRightLabel}
-        </button>
-
-        <button
-          className="mobile-btn lift"
-          onTouchStart={(e) => {
-            e.preventDefault();
-            inputManager?.triggerMobileLift();
-          }}
-          onClick={() => inputManager?.triggerMobileLift()}
-        >
-          {cfg.bottomLeftLabel}
-        </button>
-
-        <button
-          className="mobile-btn swing"
-          onTouchStart={(e) => {
-            e.preventDefault();
-            inputManager?.triggerMobileSwingStart();
-          }}
-          onTouchEnd={(e) => {
-            e.preventDefault();
-            inputManager?.triggerMobileSwingRelease();
-          }}
-          onMouseDown={() => inputManager?.triggerMobileSwingStart()}
-          onMouseUp={() => inputManager?.triggerMobileSwingRelease()}
-        >
-          {cfg.bottomRightLabel}
-        </button>
+      <div className={`mobile-action-cluster count-${layout.buttons.length}`}>
+        {layout.buttons.map((btn) => {
+          const isDown = Boolean(pressedIds[btn.id]);
+          const cls =
+            btn.variant === 'primary'
+              ? 'mobile-btn swing'
+              : btn.variant === 'secondary'
+              ? 'mobile-btn lift'
+              : 'mobile-btn small';
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              className={`${cls}${isDown ? ' pressed' : ''}`}
+              onPointerDown={(e) => handleBtnDown(btn, e)}
+              onPointerUp={(e) => handleBtnUp(btn, e)}
+              onPointerCancel={(e) => handleBtnUp(btn, e)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <span className="mobile-btn-label">{btn.label}</span>
+              {btn.sublabel && <span className="mobile-btn-sub">{btn.sublabel}</span>}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

@@ -135,7 +135,7 @@ export class KanchaGame implements IGameInstance {
     this.cameraManager = new CameraManager(this.sceneManager.scene);
     this.cameraManager.applyGameProfile('kancha');
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
-    this.cameraManager.alignBehindYaw(this.playerChar.getYaw());
+    this.cameraManager.snapBehind(new Vector3(0, 0.14, -2.1), 0);
 
     this.inputManager = new InputManager(this.options.canvas, {
       onLift: () => this.cycleTargetMarble(),
@@ -455,8 +455,6 @@ export class KanchaGame implements IGameInstance {
     }
 
     const move = this.inputManager.getMoveVector();
-    const camFwd = this.cameraManager.getForwardXZ();
-    const camRight = this.cameraManager.getRightXZ();
     const aimDir = new Vector3(Math.sin(this.aimAngle), 0, Math.cos(this.aimAngle));
 
     if (this.phase === 'aiming') {
@@ -517,25 +515,14 @@ export class KanchaGame implements IGameInstance {
       }
     }
 
-    const playerFocus = this.playerChar.getPosition();
-    const ringFocus = new Vector3(0, 0.25, 0.8);
-    const focusPos = this.phase === 'rolling' ? this.strikerMesh.position.clone() : playerFocus;
-    const lookPos =
-      this.phase === 'rolling'
-        ? this.strikerMesh.position
-        : ringFocus.add(aimDir.scale(0.6));
-    this.cameraManager.update(dt, focusPos, lookPos, this.isCharging);
-
-    if (this.phase === 'aiming' && (move.x !== 0 || move.z !== 0)) {
-      this.playerChar.moveLocal(
-        dt,
-        move.x,
-        move.z,
-        move.isRunning,
-        camFwd,
-        camRight,
-        { minX: -12, maxX: 12, minZ: -12, maxZ: 12 }
-      );
+    const aimFocus = new Vector3(0, 0.14, -2.15);
+    const ringCenter = new Vector3(0, 0.14, 0.25);
+    if (this.phase === 'rolling') {
+      const rollMid = Vector3.Lerp(this.strikerMesh.position, ringCenter, 0.35);
+      this.cameraManager.update(dt, rollMid, this.strikerMesh.position, false);
+    } else {
+      const lookAhead = ringCenter.add(aimDir.scale(0.5));
+      this.cameraManager.update(dt, aimFocus, this.strikerMesh.position, this.isCharging, lookAhead, 0.28);
     }
 
     this.hudAccum += dt;

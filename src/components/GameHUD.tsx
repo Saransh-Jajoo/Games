@@ -5,6 +5,7 @@ import { UnifiedHUDState } from '../platform/types';
 interface GameHUDProps {
   hud: UnifiedHUDState;
   showControlsHint: boolean;
+  isMobileLayout?: boolean;
   onPause: () => void;
   onReset: () => void;
   onOpenTutorial: () => void;
@@ -13,6 +14,7 @@ interface GameHUDProps {
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   showControlsHint,
+  isMobileLayout = false,
   onPause,
   onReset,
   onOpenTutorial,
@@ -21,7 +23,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const gameMeta = GameRegistry.get(hud.gameId);
 
   return (
-    <div className="hud-overlay">
+    <div className={`hud-overlay${isMobileLayout ? ' mobile-layout' : ''}`}>
       <div className="hud-top">
         <div className="hud-panel">
           <div className="hud-stats-row">
@@ -91,11 +93,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         <div className="hud-actions">
-          <span className="hud-icon-btn" style={{ pointerEvents: 'none', opacity: 0.85 }}>
+          <span className="hud-icon-btn hud-fps-pill" style={{ pointerEvents: 'none', opacity: 0.85 }}>
             {hud.fps} FPS
           </span>
           <button className="hud-icon-btn" onClick={onReset} title="Reset (R)">
-            Reset (R)
+            Reset
           </button>
           <button className="hud-icon-btn" onClick={onOpenTutorial} title="Rules & Cultural Info">
             ?

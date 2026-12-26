@@ -114,6 +114,11 @@ export class InputManager {
     this.callbacks.onInteract?.();
   }
 
+  public triggerMobileCycleTarget(): void {
+    if (!this.enabled) return;
+    this.callbacks.onCycleTarget?.();
+  }
+
   public triggerMobileReset(): void {
     if (!this.enabled) return;
     this.callbacks.onReset?.();

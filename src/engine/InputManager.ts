@@ -3,6 +3,7 @@ export interface InputCallbacks {
   onInteract?: () => void;
   onReset?: () => void;
   onPause?: () => void;
+  onCycleTarget?: () => void;
   onSwingChargeStart?: () => void;
   onSwingRelease?: () => void;
   onCameraDelta?: (dx: number, dy: number) => void;
@@ -20,7 +21,6 @@ export class InputManager {
   private isChargingSwing = false;
   private enabled = true;
 
-  // Mobile virtual joystick state (-1..1)
   private virtualMoveX = 0;
   private virtualMoveY = 0;
   private virtualRunning = false;
@@ -69,6 +69,19 @@ export class InputManager {
     window.addEventListener('blur', this.boundBlur);
   }
 
+  public isKeyDown(code: string): boolean {
+    return this.enabled && this.keys.has(code);
+  }
+
+  public setVirtualKey(code: string, pressed: boolean): void {
+    if (!this.enabled) return;
+    if (pressed) {
+      this.keys.add(code);
+    } else {
+      this.keys.delete(code);
+    }
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
@@ -76,12 +89,7 @@ export class InputManager {
       this.virtualMoveX = 0;
       this.virtualMoveY = 0;
       this.isRightDragging = false;
-      if (this.isChargingSwing) {
-        this.isChargingSwing = false;
-      }
-      if (document.pointerLockElement === this.canvas) {
-        document.exitPointerLock?.();
-      }
+      this.isChargingSwing = false;
     }
   }
 
@@ -124,9 +132,7 @@ export class InputManager {
   }
 
   public getMoveVector(): { x: number; z: number; isRunning: boolean } {
-    if (!this.enabled) {
-      return { x: 0, z: 0, isRunning: false };
-    }
+    if (!this.enabled) return { x: 0, z: 0, isRunning: false };
 
     let x = this.virtualMoveX;
     let z = this.virtualMoveY;
@@ -146,7 +152,7 @@ export class InputManager {
       this.keys.has('ShiftLeft') ||
       this.keys.has('ShiftRight') ||
       this.virtualRunning ||
-      len > 0.85 && (Math.abs(this.virtualMoveX) > 0.01 || Math.abs(this.virtualMoveY) > 0.01);
+      (len > 0.85 && (Math.abs(this.virtualMoveX) > 0.01 || Math.abs(this.virtualMoveY) > 0.01));
 
     return { x, z, isRunning };
   }
@@ -160,10 +166,8 @@ export class InputManager {
       this.callbacks.onPause?.();
       return;
     }
-
     if (!this.enabled) return;
 
-    // Ignore if user is typing in an input
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -173,6 +177,8 @@ export class InputManager {
         this.callbacks.onLift?.();
       } else if (e.code === 'KeyE') {
         this.callbacks.onInteract?.();
+      } else if (e.code === 'KeyQ') {
+        this.callbacks.onCycleTarget?.();
       } else if (e.code === 'KeyR') {
         this.callbacks.onReset?.();
       }
@@ -187,13 +193,10 @@ export class InputManager {
 
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
-
     if (e.button === 0) {
-      // Left mouse button: charge swing
       this.isChargingSwing = true;
       this.callbacks.onSwingChargeStart?.();
     } else if (e.button === 2) {
-      // Right mouse button: drag camera smoothly
       this.isRightDragging = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
@@ -213,7 +216,6 @@ export class InputManager {
 
   private handleMouseMove(e: MouseEvent): void {
     if (!this.enabled) return;
-
     if (this.isPointerLocked) {
       this.callbacks.onCameraDelta?.(e.movementX, e.movementY);
     } else if (this.isRightDragging) {
@@ -222,8 +224,6 @@ export class InputManager {
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.callbacks.onCameraDelta?.(dx, dy);
-    } else if (e.buttons === 0 && document.activeElement === this.canvas) {
-      // Also allow gentle pointer-move rotation when user clicked canvas without dragging
     }
   }
 
@@ -231,16 +231,6 @@ export class InputManager {
     if (!this.enabled) return;
     e.preventDefault();
     this.callbacks.onCameraZoom?.(e.deltaY > 0 ? 1 : -1);
-  }
-
-  public requestPointerLock(): void {
-    if (this.canvas.requestPointerLock) {
-      try {
-        this.canvas.requestPointerLock();
-      } catch {
-        // Pointer lock may fail without user gesture
-      }
-    }
   }
 
   public dispose(): void {

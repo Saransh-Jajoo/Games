@@ -2,9 +2,11 @@ import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import colyseus from 'colyseus';
-const { Server, matchMaker } = colyseus;
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { GilliDandaRoom } from './rooms/GilliDandaRoom.js';
+import { KhelLokMatchRoom } from './rooms/KhelLokMatchRoom.js';
+
+const { Server, matchMaker } = colyseus;
 
 const PORT = Number(process.env.PORT || 2567);
 
@@ -13,15 +15,21 @@ app.use(cors());
 app.use(express.json());
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'DesiPlay Colyseus Server' });
+  res.json({
+    ok: true,
+    service: 'KhelLok Colyseus Multiplayer Server',
+    games: ['gilli_danda', 'kancha', 'lagori', 'kite_flying'],
+  });
 });
 
 app.get('/api/room-by-code/:code', async (req, res) => {
   try {
     const targetCode = String(req.params.code || '').trim().toUpperCase();
-    const rooms = await matchMaker.query({ name: 'gilli_danda' });
+    const rooms = await matchMaker.query({});
     const match = rooms.find(
-      (r) => String((r.metadata as { roomCode?: string } | undefined)?.roomCode || '').toUpperCase() === targetCode
+      (r) =>
+        String((r.metadata as { roomCode?: string } | undefined)?.roomCode || '').toUpperCase() ===
+        targetCode
     );
 
     if (!match) {
@@ -37,6 +45,7 @@ app.get('/api/room-by-code/:code', async (req, res) => {
     res.json({
       roomId: match.roomId,
       roomCode: targetCode,
+      roomName: match.name,
       clients: match.clients,
       maxClients: match.maxClients,
     });
@@ -54,7 +63,10 @@ const gameServer = new Server({
 });
 
 gameServer.define('gilli_danda', GilliDandaRoom);
+gameServer.define('kancha', KhelLokMatchRoom);
+gameServer.define('lagori', KhelLokMatchRoom);
+gameServer.define('kite_flying', KhelLokMatchRoom);
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`[DesiPlay] Colyseus multiplayer server listening on http://localhost:${PORT}`);
+  console.log(`[KhelLok] Colyseus multiplayer server listening on http://localhost:${PORT}`);
 });

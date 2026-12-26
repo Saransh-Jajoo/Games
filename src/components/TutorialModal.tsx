@@ -1,55 +1,82 @@
 import React from 'react';
+import { GameRegistry } from '../platform/GameRegistry';
+import { GameId, GameSettings } from '../platform/types';
 
 interface TutorialModalProps {
+  gameId: GameId;
+  settings: GameSettings;
+  onChangeRuleSet: (ruleSetId: string) => void;
   onClose: () => void;
 }
 
-export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose }) => {
+export const TutorialModal: React.FC<TutorialModalProps> = ({
+  gameId,
+  settings,
+  onChangeRuleSet,
+  onClose,
+}) => {
+  const game = GameRegistry.get(gameId);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 'min(620px, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>How to Play Gilli Danda</h2>
-          <button className="modal-close" onClick={onClose}>
-            ✕
-          </button>
+          <h2>{game.title} ({game.hindiTitle})</h2>
+          <button className="modal-close" onClick={onClose}>✕</button>
         </div>
 
-        <div className="modal-stack" style={{ fontSize: 14, lineHeight: 1.55, color: '#f4dfd0' }}>
+        <div className="modal-stack" style={{ fontSize: 13.5, lineHeight: 1.55, color: '#f4dfd0' }}>
           <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong style={{ color: '#ffb800' }}>1. Position &amp; Line Up</strong>
-            <span>
-              Walk up to the glowing wooden Gilli using <b>WASD</b> (hold <b>Shift</b> to run), or press <b>E</b> to snap into a clean batting stance facing the distance markers.
+            <strong style={{ color: '#ffb800' }}>Controls</strong>
+            <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 4 }}>
+              {game.controlsSummary.map((c) => (
+                <div key={c.key} style={{ fontSize: 12 }}>
+                  <strong style={{ color: '#fff' }}>{c.key}:</strong> {c.action}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+            <strong style={{ color: '#ffb800' }}>Configurable Regional Rule Set</strong>
+            <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+              {game.ruleSets.map((rs) => (
+                <button
+                  key={rs.id}
+                  className="btn-pill"
+                  style={{
+                    fontSize: 12,
+                    padding: '6px 12px',
+                    background: settings.regionalRuleSet === rs.id ? 'var(--saffron)' : undefined,
+                  }}
+                  onClick={() => onChangeRuleSet(rs.id)}
+                >
+                  {rs.label}
+                </button>
+              ))}
+            </div>
+            <span style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
+              {(game.ruleSets.find((r) => r.id === settings.regionalRuleSet) ?? game.ruleSets[0]).description}
             </span>
           </div>
 
           <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong style={{ color: '#ffb800' }}>2. Flip the Gilli (Tip Strike)</strong>
-            <span>
-              When within range, press <b>Space</b> (or tap <b>LIFT</b> on mobile). Your danda taps the tapered end of the gilli, flipping it spinning into the air.
-            </span>
+            <strong style={{ color: '#ffb800' }}>Origins &amp; Cultural Heritage</strong>
+            <span>{game.culturalInfo.origins}</span>
           </div>
 
           <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong style={{ color: '#ffb800' }}>3. Midair Strike</strong>
-            <span>
-              While the gilli is airborne, <b>Hold Left Mouse Button</b> to charge your swing power and <b>Release</b> right as it passes your strike zone! Timing, aim direction (<b>Right-Click Drag</b> camera), and contact accuracy control trajectory and distance.
-            </span>
+            <strong style={{ color: '#ffb800' }}>Traditional Equipment &amp; How It&apos;s Played</strong>
+            <span>{game.culturalInfo.traditionalEquipment} {game.culturalInfo.howPlayed}</span>
           </div>
 
           <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong style={{ color: '#ffb800' }}>4. Simplified Distance Scoring</strong>
-            <span>
-              Distance is measured horizontally in meters from the strike circle. You earn <b>10 pts/m</b> plus accuracy bonuses (Perfect / Good / Glancing) and a corridor bonus for landing inside the chalk lines.
-              <br />
-              <em style={{ opacity: 0.78, fontSize: 12 }}>
-                Note: This prototype uses a simplified distance-based scoring system and does not claim to cover every regional variation of traditional Gilli Danda.
-              </em>
-            </span>
+            <strong style={{ color: '#ffb800' }}>Regional Variations Across India</strong>
+            <span>{game.culturalInfo.regionalVariations}</span>
           </div>
 
           <button className="btn-primary-game" onClick={onClose} style={{ marginTop: 6 }}>
-            Got It — Let&apos;s Play!
+            Ready to Play
           </button>
         </div>
       </div>

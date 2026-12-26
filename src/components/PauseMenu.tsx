@@ -1,6 +1,9 @@
 import React from 'react';
+import { GameRegistry } from '../platform/GameRegistry';
+import { GameId } from '../platform/types';
 
 interface PauseMenuProps {
+  gameId: GameId;
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
@@ -9,17 +12,20 @@ interface PauseMenuProps {
 }
 
 export const PauseMenu: React.FC<PauseMenuProps> = ({
+  gameId,
   onResume,
   onRestart,
   onOpenSettings,
   onOpenTutorial,
   onExitToHome,
 }) => {
+  const game = GameRegistry.get(gameId);
+
   return (
     <div className="modal-backdrop">
       <div className="modal-card" style={{ maxWidth: 420 }}>
         <div className="modal-header">
-          <h2>Game Paused</h2>
+          <h2>{game.title} Paused</h2>
           <button className="modal-close" onClick={onResume}>
             ✕
           </button>
@@ -27,13 +33,13 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
 
         <div className="modal-stack">
           <button className="btn-primary-game" onClick={onResume}>
-            Resume Match
+            Resume {game.title}
           </button>
           <button className="btn-secondary-game" onClick={onRestart}>
-            Restart Challenge
+            Restart Round
           </button>
           <button className="btn-secondary-game" onClick={onOpenTutorial}>
-            How to Play
+            {game.title} Rules &amp; Lore
           </button>
           <button className="btn-secondary-game" onClick={onOpenSettings}>
             Settings
@@ -43,7 +49,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
             style={{ padding: '12px', color: '#ff8787' }}
             onClick={onExitToHome}
           >
-            Back to DesiPlay Home
+            Back to KhelLok Home
           </button>
         </div>
       </div>

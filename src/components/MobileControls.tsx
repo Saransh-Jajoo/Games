@@ -1,14 +1,71 @@
 import React, { useRef, useState } from 'react';
 import { InputManager } from '../engine/InputManager';
+import { GameId, UnifiedHUDState } from '../platform/types';
 
 interface MobileControlsProps {
+  gameId: GameId;
+  hud: UnifiedHUDState | null;
   inputManager: InputManager | null;
 }
 
-export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) => {
+interface GameButtonConfig {
+  topLeftLabel: string;
+  topLeftHoldKey?: string;
+  topRightLabel: string;
+  bottomLeftLabel: string;
+  bottomRightLabel: string;
+  joystickHint: string;
+}
+
+function getButtonConfig(gameId: GameId, hud: UnifiedHUDState | null): GameButtonConfig {
+  switch (gameId) {
+    case 'gilli-danda':
+      return {
+        topLeftLabel: 'ALIGN',
+        topRightLabel: 'RESET',
+        bottomLeftLabel: 'LIFT',
+        bottomRightLabel: 'SWING',
+        joystickHint: 'MOVE',
+      };
+    case 'kancha':
+      return {
+        topLeftLabel: 'TARGET',
+        topRightLabel: 'RESET',
+        bottomLeftLabel: 'AIM',
+        bottomRightLabel: 'FLICK',
+        joystickHint: 'AIM',
+      };
+    case 'lagori': {
+      const carrying = hud?.secondaryMetricValue === '1 Stone';
+      return {
+        topLeftLabel: carrying ? 'STACK' : 'PICK UP',
+        topRightLabel: 'RESET',
+        bottomLeftLabel: 'JUMP',
+        bottomRightLabel: 'THROW',
+        joystickHint: 'RUN',
+      };
+    }
+    case 'kite-flying':
+      return {
+        topLeftLabel: 'DHEEL',
+        topLeftHoldKey: 'ShiftLeft',
+        topRightLabel: 'RESET',
+        bottomLeftLabel: 'TUG',
+        bottomRightLabel: 'KHEENCH',
+        joystickHint: 'STEER',
+      };
+  }
+}
+
+export const MobileControls: React.FC<MobileControlsProps> = ({
+  gameId,
+  hud,
+  inputManager,
+}) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const joyOriginRef = useRef<{ x: number; y: number } | null>(null);
   const camLastRef = useRef<{ x: number; y: number } | null>(null);
+  const cfg = getButtonConfig(gameId, hud);
 
   const handleJoyStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
@@ -70,7 +127,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) 
         onTouchEnd={handleCamEnd}
       />
 
-      {/* Virtual Movement Joystick */}
+      {/* Virtual Movement / Aim / Steer Joystick */}
       <div
         className="joystick-base"
         onTouchStart={handleJoyStart}
@@ -81,22 +138,55 @@ export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) 
           className="joystick-knob"
           style={{
             transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 10,
+            fontWeight: 800,
+            color: '#1b0f0c',
           }}
-        />
+        >
+          {cfg.joystickHint}
+        </div>
       </div>
 
-      {/* Action Buttons */}
+      {/* Game-Specific Action Buttons */}
       <div className="mobile-action-cluster">
         <button
           className="mobile-btn small"
           onTouchStart={(e) => {
             e.preventDefault();
-            inputManager?.triggerMobileInteract();
+            if (cfg.topLeftHoldKey) {
+              inputManager?.setVirtualKey(cfg.topLeftHoldKey, true);
+            } else {
+              inputManager?.triggerMobileInteract();
+            }
           }}
-          onClick={() => inputManager?.triggerMobileInteract()}
+          onTouchEnd={(e) => {
+            e.preventDefault();
+            if (cfg.topLeftHoldKey) {
+              inputManager?.setVirtualKey(cfg.topLeftHoldKey, false);
+            }
+          }}
+          onMouseDown={() => {
+            if (cfg.topLeftHoldKey) {
+              inputManager?.setVirtualKey(cfg.topLeftHoldKey, true);
+            }
+          }}
+          onMouseUp={() => {
+            if (cfg.topLeftHoldKey) {
+              inputManager?.setVirtualKey(cfg.topLeftHoldKey, false);
+            }
+          }}
+          onClick={() => {
+            if (!cfg.topLeftHoldKey) {
+              inputManager?.triggerMobileInteract();
+            }
+          }}
         >
-          ALIGN
+          {cfg.topLeftLabel}
         </button>
+
         <button
           className="mobile-btn small"
           onTouchStart={(e) => {
@@ -105,8 +195,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) 
           }}
           onClick={() => inputManager?.triggerMobileReset()}
         >
-          RESET
+          {cfg.topRightLabel}
         </button>
+
         <button
           className="mobile-btn lift"
           onTouchStart={(e) => {
@@ -115,8 +206,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) 
           }}
           onClick={() => inputManager?.triggerMobileLift()}
         >
-          LIFT
+          {cfg.bottomLeftLabel}
         </button>
+
         <button
           className="mobile-btn swing"
           onTouchStart={(e) => {
@@ -130,7 +222,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({ inputManager }) 
           onMouseDown={() => inputManager?.triggerMobileSwingStart()}
           onMouseUp={() => inputManager?.triggerMobileSwingRelease()}
         >
-          SWING
+          {cfg.bottomRightLabel}
         </button>
       </div>
     </div>

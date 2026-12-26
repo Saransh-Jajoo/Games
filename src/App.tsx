@@ -1,12 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CharacterCustomization,
   DEFAULT_GAME_SETTINGS,
+  GameId,
   GameMode,
   GameSettings,
+  IGameInstance,
+  UnifiedHUDState,
 } from './platform/types';
+import { GameRegistry } from './platform/GameRegistry';
 import { gameLauncher } from './platform/GameLauncher';
+import {
+  loadProfile,
+  PlayerProfile,
+  recordGamePlayed,
+  saveProfile,
+} from './platform/profileStore';
 import { GilliDandaGame } from './games/gilli-danda/GilliDandaGame';
-import { GilliDandaHUDState } from './games/gilli-danda/gameplay/GameLoopController';
+import { KanchaGame } from './games/kancha/KanchaGame';
+import { LagoriGame } from './games/lagori/LagoriGame';
+import { KiteFlyingGame } from './games/kite-flying/KiteFlyingGame';
+import { InputManager } from './engine/InputManager';
 import { MultiplayerClient } from './multiplayer/MultiplayerClient';
 import { HomeScreen } from './components/HomeScreen';
 import { GameHUD } from './components/GameHUD';
@@ -15,11 +29,13 @@ import { TutorialModal } from './components/TutorialModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ChallengeSummaryModal } from './components/ChallengeSummaryModal';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
+import { ProfileModal } from './components/ProfileModal';
 import { MobileControls } from './components/MobileControls';
 
 type ScreenView = 'home' | 'playing';
+type ActiveKhelLokGame = IGameInstance & { getInputManager(): InputManager };
 
-const SETTINGS_STORAGE_KEY = 'desiplay_settings_v1';
+const SETTINGS_STORAGE_KEY = 'khellok_settings_v1';
 
 function loadSavedSettings(): GameSettings {
   try {
@@ -33,28 +49,29 @@ function loadSavedSettings(): GameSettings {
 
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<ScreenView>('home');
+  const [activeGameId, setActiveGameId] = useState<GameId>('gilli-danda');
   const [gameMode, setGameMode] = useState<GameMode>('practice');
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
-  const [hud, setHud] = useState<GilliDandaHUDState | null>(null);
+  const [profile, setProfile] = useState<PlayerProfile>(loadProfile);
+  const [hud, setHud] = useState<UnifiedHUDState | null>(null);
   const [isLoading3D, setIsLoading3D] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [isPaused, setIsPaused] = useState(false);
-  const [showTutorial, setShowTutorial] = useState(false);
+  const [tutorialGameId, setTutorialGameId] = useState<GameId | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [showMultiplayerLobby, setShowMultiplayerLobby] = useState(false);
+  const [mpLobbyGameId, setMpLobbyGameId] = useState<GameId | null>(null);
+  const [profileTab, setProfileTab] = useState<'avatar' | 'achievements' | 'leaderboards' | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const activeGameRef = useRef<GilliDandaGame | null>(null);
+  const activeGameRef = useRef<ActiveKhelLokGame | null>(null);
   const mpClient = useMemo(() => new MultiplayerClient(), []);
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   useEffect(() => {
-    const touch =
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0 ||
-      window.innerWidth < 780;
-    setIsTouchDevice(touch);
+    setIsTouchDevice(
+      'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 780
+    );
   }, []);
 
   const showMobileControls =
@@ -66,17 +83,26 @@ export const App: React.FC = () => {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
     activeGameRef.current?.applySettings(next);
   }, []);
 
-  const launchMode = useCallback((mode: GameMode) => {
+  const handleCustomizationChange = useCallback((nextCust: CharacterCustomization) => {
+    setProfile((prev) => {
+      const updated = { ...prev, customization: nextCust };
+      saveProfile(updated);
+      return updated;
+    });
+  }, []);
+
+  const launchGame = useCallback((gameId: GameId, mode: GameMode) => {
+    setActiveGameId(gameId);
     setGameMode(mode);
     setHud(null);
     setLoadError(null);
     setIsPaused(false);
-    setShowMultiplayerLobby(false);
+    setMpLobbyGameId(null);
     setScreen('playing');
   }, []);
 
@@ -89,7 +115,7 @@ export const App: React.FC = () => {
     setScreen('home');
   }, [mpClient]);
 
-  // Mount / unmount Babylon.js + Havok 3D engine when entering/leaving playing screen
+  // Dynamically load ONLY the selected game world on demand and dispose on exit
   useEffect(() => {
     if (screen !== 'playing' || !canvasRef.current) return;
 
@@ -97,12 +123,13 @@ export const App: React.FC = () => {
     setIsLoading3D(true);
     setLoadError(null);
 
-    const instance = new GilliDandaGame({
+    const commonOpts = {
       canvas: canvasRef.current,
       mode: gameMode,
       settings,
+      customization: profile.customization,
       multiplayerClient: gameMode === 'multiplayer' ? mpClient : null,
-      onHUDUpdate: (nextHud) => {
+      onHUDUpdate: (nextHud: UnifiedHUDState) => {
         if (!cancelled) setHud(nextHud);
       },
       onPauseRequested: () => {
@@ -115,21 +142,52 @@ export const App: React.FC = () => {
           });
         }
       },
-    });
+      onMatchFinished: (result: {
+        score: number;
+        bestMetricLabel: string;
+        extraAchievementIds: string[];
+      }) => {
+        if (cancelled) return;
+        setProfile((prev) => {
+          const { nextProfile } = recordGamePlayed(prev, {
+            gameId: activeGameId,
+            mode: gameMode,
+            score: result.score,
+            bestMetricLabel: result.bestMetricLabel,
+            extraAchievementIds: result.extraAchievementIds,
+          });
+          return nextProfile;
+        });
+      },
+    };
+
+    let instance: ActiveKhelLokGame;
+    switch (activeGameId) {
+      case 'gilli-danda':
+        instance = new GilliDandaGame(commonOpts);
+        break;
+      case 'kancha':
+        instance = new KanchaGame(commonOpts);
+        break;
+      case 'lagori':
+        instance = new LagoriGame(commonOpts);
+        break;
+      case 'kite-flying':
+        instance = new KiteFlyingGame(commonOpts);
+        break;
+    }
 
     activeGameRef.current = instance;
 
     gameLauncher
-      .launch('gilli-danda', instance)
+      .launch(activeGameId, instance)
       .then(() => {
         if (!cancelled) setIsLoading3D(false);
       })
       .catch((err) => {
-        console.error('[DesiPlay] Failed to initialize Gilli Danda 3D:', err);
+        console.error(`[KhelLok] Failed to initialize ${activeGameId}:`, err);
         if (!cancelled) {
-          setLoadError(
-            err instanceof Error ? err.message : 'Failed to initialize 3D physics engine.'
-          );
+          setLoadError(err instanceof Error ? err.message : 'Failed to initialize 3D game.');
           setIsLoading3D(false);
         }
       });
@@ -140,7 +198,7 @@ export const App: React.FC = () => {
       activeGameRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, gameMode]);
+  }, [screen, activeGameId, gameMode]);
 
   const handlePause = () => {
     setIsPaused(true);
@@ -162,19 +220,18 @@ export const App: React.FC = () => {
     activeGameRef.current?.restartMode();
   };
 
-  const showMatchFinished =
-    hud !== null &&
-    (hud.phase === 'challenge_complete' ||
-      hud.multiplayer?.matchStatus === 'finished');
+  const activeMeta = GameRegistry.get(activeGameId);
 
   return (
     <>
       {screen === 'home' ? (
         <HomeScreen
-          onPlaySinglePlayer={(mode) => launchMode(mode)}
-          onOpenMultiplayer={() => setShowMultiplayerLobby(true)}
-          onOpenTutorial={() => setShowTutorial(true)}
+          profile={profile}
+          onLaunchGame={launchGame}
+          onOpenMultiplayer={(gid) => setMpLobbyGameId(gid)}
+          onOpenTutorial={(gid) => setTutorialGameId(gid)}
           onOpenSettings={() => setShowSettings(true)}
+          onOpenProfile={(tab) => setProfileTab(tab)}
         />
       ) : (
         <div className="game-viewport">
@@ -182,12 +239,12 @@ export const App: React.FC = () => {
 
           {isLoading3D && (
             <div className="modal-backdrop">
-              <div className="modal-card" style={{ textAlign: 'center', maxWidth: 360 }}>
+              <div className="modal-card" style={{ textAlign: 'center', maxWidth: 380 }}>
                 <h2 style={{ color: 'var(--marigold)', marginBottom: 8 }}>
-                  Loading Village Maidan...
+                  Loading {activeMeta.title}...
                 </h2>
                 <p style={{ fontSize: 14, color: 'var(--muted)' }}>
-                  Initializing Babylon.js &amp; Havok 3D Physics Engine
+                  Initializing Babylon.js PBR World &amp; Physics Simulation
                 </p>
               </div>
             </div>
@@ -196,12 +253,12 @@ export const App: React.FC = () => {
           {loadError && (
             <div className="modal-backdrop">
               <div className="modal-card" style={{ textAlign: 'center' }}>
-                <h2 style={{ color: '#ff6b6b', marginBottom: 8 }}>3D Initialization Error</h2>
+                <h2 style={{ color: '#ff6b6b', marginBottom: 8 }}>3D World Initialization Error</h2>
                 <p style={{ fontSize: 14, color: 'var(--muted)', marginBottom: 16 }}>
                   {loadError}
                 </p>
                 <button className="btn-primary-game" onClick={exitToHome}>
-                  Back to Home
+                  Back to KhelLok Home
                 </button>
               </div>
             </div>
@@ -215,31 +272,33 @@ export const App: React.FC = () => {
               onReset={handleResetAttempt}
               onOpenTutorial={() => {
                 handlePause();
-                setShowTutorial(true);
+                setTutorialGameId(activeGameId);
               }}
             />
           )}
 
-          {showMobileControls && !isLoading3D && !isPaused && !showMatchFinished && (
+          {showMobileControls && !isLoading3D && !isPaused && !hud?.isMatchComplete && (
             <MobileControls
+              gameId={activeGameId}
+              hud={hud}
               inputManager={activeGameRef.current?.getInputManager() ?? null}
             />
           )}
 
-          {isPaused && !showSettings && !showTutorial && (
+          {isPaused && !showSettings && !tutorialGameId && (
             <PauseMenu
+              gameId={activeGameId}
               onResume={handleResume}
               onRestart={handleRestartMode}
               onOpenSettings={() => setShowSettings(true)}
-              onOpenTutorial={() => setShowTutorial(true)}
+              onOpenTutorial={() => setTutorialGameId(activeGameId)}
               onExitToHome={exitToHome}
             />
           )}
 
-          {showMatchFinished && hud && (
+          {hud?.isMatchComplete && (
             <ChallengeSummaryModal
-              score={hud.score}
-              multiplayer={hud.multiplayer}
+              hud={hud}
               onPlayAgain={handleRestartMode}
               onBackHome={exitToHome}
             />
@@ -252,7 +311,7 @@ export const App: React.FC = () => {
                   Opponent Disconnected
                 </h2>
                 <p style={{ fontSize: 14, color: 'var(--muted)', marginBottom: 18 }}>
-                  Waiting for another player to join room <strong>{hud.multiplayer.roomCode}</strong>, or return to the DesiPlay home screen.
+                  Waiting for reconnection in room <strong>{hud.multiplayer.roomCode}</strong>, or return to KhelLok Home.
                 </p>
                 <button className="btn-primary-game" onClick={exitToHome}>
                   Return to Home
@@ -263,19 +322,24 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {showMultiplayerLobby && (
+      {mpLobbyGameId && (
         <MultiplayerLobby
           client={mpClient}
-          onEnterMatch={() => launchMode('multiplayer')}
-          onClose={() => setShowMultiplayerLobby(false)}
+          initialGameId={mpLobbyGameId}
+          defaultPlayerName={profile.customization.playerName}
+          onEnterMatch={(gid) => launchGame(gid, 'multiplayer')}
+          onClose={() => setMpLobbyGameId(null)}
         />
       )}
 
-      {showTutorial && (
+      {tutorialGameId && (
         <TutorialModal
-          onClose={() => {
-            setShowTutorial(false);
-          }}
+          gameId={tutorialGameId}
+          settings={settings}
+          onChangeRuleSet={(rs) =>
+            handleSettingsChange({ ...settings, regionalRuleSet: rs })
+          }
+          onClose={() => setTutorialGameId(null)}
         />
       )}
 
@@ -284,6 +348,15 @@ export const App: React.FC = () => {
           settings={settings}
           onChange={handleSettingsChange}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {profileTab && (
+        <ProfileModal
+          profile={profile}
+          initialTab={profileTab}
+          onUpdateCustomization={handleCustomizationChange}
+          onClose={() => setProfileTab(null)}
         />
       )}
     </>

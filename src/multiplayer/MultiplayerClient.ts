@@ -1,4 +1,5 @@
 import { Client, Room } from 'colyseus.js';
+import { GameId } from '../platform/types';
 import { RemotePlayerSnapshot, ServerRoomSnapshot } from './types';
 
 function getDefaultServerUrls(): { wsUrl: string; httpUrl: string } {
@@ -7,12 +8,23 @@ function getDefaultServerUrls(): { wsUrl: string; httpUrl: string } {
   }
   const host = window.location.hostname || 'localhost';
   const isSecure = window.location.protocol === 'https:';
-  const wsProto = isSecure ? 'wss' : 'ws';
-  const httpProto = isSecure ? 'https' : 'http';
   return {
-    wsUrl: `${wsProto}://${host}:2567`,
-    httpUrl: `${httpProto}://${host}:2567`,
+    wsUrl: `${isSecure ? 'wss' : 'ws'}://${host}:2567`,
+    httpUrl: `${isSecure ? 'https' : 'http'}://${host}:2567`,
   };
+}
+
+function gameIdToRoomName(gameId: GameId): string {
+  switch (gameId) {
+    case 'gilli-danda':
+      return 'gilli_danda';
+    case 'kancha':
+      return 'kancha';
+    case 'lagori':
+      return 'lagori';
+    case 'kite-flying':
+      return 'kite_flying';
+  }
 }
 
 export class MultiplayerClient {
@@ -47,10 +59,29 @@ export class MultiplayerClient {
     };
   }
 
-  public async createRoom(playerName: string): Promise<ServerRoomSnapshot> {
+  public async createRoom(
+    playerName: string,
+    gameId: GameId = 'gilli-danda',
+    isPrivate = true
+  ): Promise<ServerRoomSnapshot> {
     this.leave();
-    this.room = await this.client.create('gilli_danda', {
+    this.room = await this.client.create(gameIdToRoomName(gameId), {
       playerName: playerName.trim() || 'Player 1',
+      gameId,
+      isPrivate,
+    });
+    return this.attachRoomListeners(this.room);
+  }
+
+  public async quickMatch(
+    playerName: string,
+    gameId: GameId = 'gilli-danda'
+  ): Promise<ServerRoomSnapshot> {
+    this.leave();
+    this.room = await this.client.joinOrCreate(gameIdToRoomName(gameId), {
+      playerName: playerName.trim() || 'Player',
+      gameId,
+      isPrivate: false,
     });
     return this.attachRoomListeners(this.room);
   }
@@ -58,7 +89,7 @@ export class MultiplayerClient {
   public async joinRoomByCode(
     roomCode: string,
     playerName: string
-  ): Promise<ServerRoomSnapshot> {
+  ): Promise<{ snapshot: ServerRoomSnapshot; roomName: string }> {
     this.leave();
     const cleaned = roomCode.trim().toUpperCase();
     if (!cleaned) {
@@ -71,11 +102,12 @@ export class MultiplayerClient {
       throw new Error(body.error || `Room "${cleaned}" not found. Check the code and try again.`);
     }
 
-    const data: { roomId: string } = await res.json();
+    const data: { roomId: string; roomName: string } = await res.json();
     this.room = await this.client.joinById(data.roomId, {
       playerName: playerName.trim() || 'Player 2',
     });
-    return this.attachRoomListeners(this.room);
+    const snapshot = await this.attachRoomListeners(this.room);
+    return { snapshot, roomName: data.roomName };
   }
 
   private attachRoomListeners(room: Room): Promise<ServerRoomSnapshot> {
@@ -84,7 +116,9 @@ export class MultiplayerClient {
 
       const emitFromState = (state: Record<string, unknown>) => {
         const players: RemotePlayerSnapshot[] = [];
-        const rawPlayers = state.players as { forEach?: (fn: (val: Record<string, unknown>, key: string) => void) => void } | undefined;
+        const rawPlayers = state.players as {
+          forEach?: (fn: (val: Record<string, unknown>, key: string) => void) => void;
+        } | undefined;
         rawPlayers?.forEach?.((p, key) => {
           players.push({
             sessionId: String(p.sessionId ?? key),
@@ -127,9 +161,7 @@ export class MultiplayerClient {
         };
 
         this.latestSnapshot = snap;
-        for (const fn of this.listeners) {
-          fn(snap);
-        }
+        for (const fn of this.listeners) fn(snap);
 
         if (!resolved) {
           resolved = true;
@@ -147,13 +179,7 @@ export class MultiplayerClient {
     });
   }
 
-  public sendPlayerMove(
-    x: number,
-    y: number,
-    z: number,
-    yaw: number,
-    animState: string
-  ): void {
+  public sendPlayerMove(x: number, y: number, z: number, yaw: number, animState: string): void {
     this.room?.send('player_move', { x, y, z, yaw, animState });
   }
 
@@ -161,14 +187,12 @@ export class MultiplayerClient {
     this.room?.send('gilli_lift', { forwardX, forwardZ });
   }
 
-  public sendStrike(
-    aimX: number,
-    aimZ: number,
-    power: number,
-    playerX: number,
-    playerZ: number
-  ): void {
+  public sendStrike(aimX: number, aimZ: number, power: number, playerX: number, playerZ: number): void {
     this.room?.send('gilli_strike', { aimX, aimZ, power, playerX, playerZ });
+  }
+
+  public sendGameAction(action: string, data: Record<string, unknown>): void {
+    this.room?.send('game_action', { action, ...data });
   }
 
   public sendStartMatch(): void {

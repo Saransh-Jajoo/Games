@@ -1,19 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { MultiplayerClient } from '../multiplayer/MultiplayerClient';
 import { ServerRoomSnapshot } from '../multiplayer/types';
+import { GameRegistry } from '../platform/GameRegistry';
+import { GameId } from '../platform/types';
 
 interface MultiplayerLobbyProps {
   client: MultiplayerClient;
-  onEnterMatch: () => void;
+  initialGameId: GameId;
+  defaultPlayerName: string;
+  onEnterMatch: (gameId: GameId) => void;
   onClose: () => void;
+}
+
+function roomNameToGameId(roomName: string, fallback: GameId): GameId {
+  if (roomName === 'gilli_danda') return 'gilli-danda';
+  if (roomName === 'kancha') return 'kancha';
+  if (roomName === 'lagori') return 'lagori';
+  if (roomName === 'kite_flying') return 'kite-flying';
+  return fallback;
 }
 
 export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   client,
+  initialGameId,
+  defaultPlayerName,
   onEnterMatch,
   onClose,
 }) => {
-  const [playerName, setPlayerName] = useState('Aarav');
+  const [selectedGame, setSelectedGame] = useState<GameId>(initialGameId);
+  const [playerName, setPlayerName] = useState(defaultPlayerName || 'Aarav');
   const [joinCode, setJoinCode] = useState('');
   const [snapshot, setSnapshot] = useState<ServerRoomSnapshot | null>(
     client.getLatestSnapshot()
@@ -25,22 +40,22 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     const unsub = client.onSnapshot((snap) => {
       setSnapshot(snap);
       if (snap.matchStatus === 'playing') {
-        onEnterMatch();
+        onEnterMatch(selectedGame);
       }
     });
     return unsub;
-  }, [client, onEnterMatch]);
+  }, [client, onEnterMatch, selectedGame]);
 
-  const handleCreate = async () => {
+  const handleCreatePrivate = async () => {
     setError(null);
     setLoading(true);
     try {
-      const snap = await client.createRoom(playerName);
+      const snap = await client.createRoom(playerName, selectedGame, true);
       setSnapshot(snap);
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} (Make sure the Colyseus server is running with "npm run dev:server")`
+          ? `${err.message} (Run "npm run dev:server" to start the KhelLok Colyseus server)`
           : 'Could not connect to multiplayer server.'
       );
     } finally {
@@ -48,21 +63,39 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     }
   };
 
-  const handleJoin = async () => {
+  const handleQuickMatch = async () => {
     setError(null);
     setLoading(true);
     try {
-      const snap = await client.joinRoomByCode(joinCode, playerName);
+      const snap = await client.quickMatch(playerName, selectedGame);
       setSnapshot(snap);
       if (snap.matchStatus === 'playing') {
-        onEnterMatch();
+        onEnterMatch(selectedGame);
       }
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not join room. Check the room code and server.'
+          : 'Could not join public matchmaking queue.'
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleJoinCode = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const { snapshot: snap, roomName } = await client.joinRoomByCode(joinCode, playerName);
+      const resolvedGame = roomNameToGameId(roomName, selectedGame);
+      setSelectedGame(resolvedGame);
+      setSnapshot(snap);
+      if (snap.matchStatus === 'playing') {
+        onEnterMatch(resolvedGame);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not join room.');
     } finally {
       setLoading(false);
     }
@@ -78,14 +111,29 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     <div className="modal-backdrop">
       <div className="modal-card">
         <div className="modal-header">
-          <h2>2-Player Gilli Danda Lobby</h2>
-          <button className="modal-close" onClick={handleCancel}>
-            ✕
-          </button>
+          <h2>KhelLok 2P Multiplayer</h2>
+          <button className="modal-close" onClick={handleCancel}>✕</button>
         </div>
 
         {!snapshot ? (
           <div className="modal-stack">
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6, color: 'var(--muted)' }}>
+                SELECT GAME WORLD
+              </label>
+              <div className="segmented" style={{ flexWrap: 'wrap' }}>
+                {GameRegistry.getAll().map((g) => (
+                  <button
+                    key={g.id}
+                    className={selectedGame === g.id ? 'active' : ''}
+                    onClick={() => setSelectedGame(g.id)}
+                  >
+                    {g.title.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6, color: 'var(--muted)' }}>
                 YOUR PLAYER NAME
@@ -99,16 +147,17 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               />
             </div>
 
-            <button
-              className="btn-primary-game"
-              disabled={loading}
-              onClick={handleCreate}
-            >
-              {loading ? 'Connecting...' : 'Create New Room'}
-            </button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button className="btn-primary-game" disabled={loading} onClick={handleQuickMatch}>
+                {loading ? 'Matching...' : 'Public Quick Match'}
+              </button>
+              <button className="btn-secondary-game" disabled={loading} onClick={handleCreatePrivate}>
+                Create Private Room
+              </button>
+            </div>
 
             <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--muted)', margin: '4px 0' }}>
-              — OR JOIN WITH A ROOM CODE —
+              — OR JOIN PRIVATE ROOM BY CODE —
             </div>
 
             <div style={{ display: 'flex', gap: 10 }}>
@@ -117,13 +166,13 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 value={joinCode}
                 maxLength={6}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                placeholder="ROOM CODE (e.g. D7K4P)"
+                placeholder="ROOM CODE (e.g. FMJZS)"
                 style={{ textTransform: 'uppercase', letterSpacing: '0.14em' }}
               />
               <button
                 className="btn-peacock-game"
                 disabled={loading || joinCode.trim().length < 3}
-                onClick={handleJoin}
+                onClick={handleJoinCode}
                 style={{ whiteSpace: 'nowrap' }}
               >
                 Join Room
@@ -144,16 +193,12 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 {error}
               </div>
             )}
-
-            <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-              Local testing tip: Run <code>npm run dev:all</code>, open two browser windows at <code>http://localhost:5173</code>, create a room in Window 1, and join with the 5-character code in Window 2.
-            </p>
           </div>
         ) : (
           <div className="modal-stack">
             <div className="room-code-display">
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.12em', color: '#ffe3b8' }}>
-                SHARE THIS ROOM CODE
+                {GameRegistry.get(selectedGame).title.toUpperCase()} · ROOM CODE
               </div>
               <div className="room-code-value">{snapshot.roomCode}</div>
             </div>
@@ -181,7 +226,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 className="btn-primary-game"
                 onClick={() => {
                   client.sendStartMatch();
-                  onEnterMatch();
+                  onEnterMatch(selectedGame);
                 }}
               >
                 Start Match Now

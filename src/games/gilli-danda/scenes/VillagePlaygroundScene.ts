@@ -162,6 +162,30 @@ export function buildVillagePlaygroundScene(
   ground.material = groundMat;
   createdMeshes.push(ground);
 
+  // Shaded village spectator pavilion & wooden benches along the east & west sidelines
+  const benchMat = new StandardMaterial('spectatorBenchMat', scene);
+  benchMat.diffuseColor = new Color3(0.5, 0.3, 0.14);
+  const canopyMat = new StandardMaterial('spectatorCanopyMat', scene);
+  canopyMat.diffuseColor = new Color3(0.88, 0.32, 0.14);
+
+  [-22, 22].forEach((sideX, sIdx) => {
+    for (let b = 0; b < 2; b++) {
+      const bz = 6 + b * 14;
+      const bench = MeshBuilder.CreateBox(`specBench_${sIdx}_${b}`, { width: 1.1, height: 0.55, depth: 5.2 }, scene);
+      bench.position = new Vector3(sideX, 0.28, bz);
+      bench.material = benchMat;
+      shadowCasters.push(bench);
+      createdMeshes.push(bench);
+
+      const canopy = MeshBuilder.CreateBox(`specCanopy_${sIdx}_${b}`, { width: 2.8, height: 0.14, depth: 5.8 }, scene);
+      canopy.position = new Vector3(sideX + (sideX < 0 ? -0.4 : 0.4), 2.85, bz);
+      canopy.rotation.z = sideX < 0 ? 0.12 : -0.12;
+      canopy.material = canopyMat;
+      shadowCasters.push(canopy);
+      createdMeshes.push(canopy);
+    }
+  });
+
   // Static Havok collider for the ground
   physics.createBody(ground, PhysicsShapeType.BOX, {
     mass: 0,

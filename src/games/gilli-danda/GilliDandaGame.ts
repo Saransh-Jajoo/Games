@@ -355,6 +355,14 @@ export class GilliDandaGame implements IGameInstance {
 
     this.player.moveLocal(dt, move.x, move.z, move.isRunning, camFwd, camRight);
 
+    if (
+      Math.hypot(move.x, move.z) > 0.12 &&
+      !this.isCharging &&
+      this.cameraManager.getMode() === 'follow'
+    ) {
+      this.cameraManager.followPlayerYaw(dt, this.player.getYaw(), 2.2);
+    }
+
     if (this.remotePlayer) {
       this.remotePlayer.updateRemote(dt);
     }

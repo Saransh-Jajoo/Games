@@ -52,6 +52,7 @@ interface StoneEntity {
   diameter: number;
   height: number;
   mesh: Mesh;
+  marker: Mesh;
   agg: PhysicsAggregate;
   state: 'stacked' | 'scattered' | 'carried';
 }
@@ -264,6 +265,10 @@ export class LagoriGame implements IGameInstance {
       new Color3(0.76, 0.58, 0.34), // distinctive top stone
     ];
 
+    const markerMat = new StandardMaterial('lagoriStoneMarkerMat', scene);
+    markerMat.emissiveColor = new Color3(1.0, 0.78, 0.15);
+    markerMat.alpha = 0.85;
+
     let yCursor = 0;
     for (let i = 0; i < 7; i++) {
       const diameter = 0.62 - i * 0.055;
@@ -278,17 +283,25 @@ export class LagoriGame implements IGameInstance {
       mesh.material = createStylizedPBR(scene, `stoneMat_${i}`, stoneColors[i], 0.88);
       this.shadowGenerator?.addShadowCaster(mesh, true);
 
+      const marker = MeshBuilder.CreateTorus(
+        `lagoriStoneMarker_${i}`,
+        { diameter: diameter + 0.42, thickness: 0.055, tessellation: 20 },
+        scene
+      );
+      marker.material = markerMat;
+      marker.isVisible = false;
+
       const agg = this.physicsManager.createBody(mesh, PhysicsShapeType.CYLINDER, {
         mass: 0.38 - i * 0.028,
-        friction: 0.72,
-        restitution: 0.12,
-        linearDamping: 0.18,
-        angularDamping: 0.28,
+        friction: 0.82,
+        restitution: 0.15,
+        linearDamping: 0.55,
+        angularDamping: 0.6,
         motionType: PhysicsMotionType.ANIMATED,
       });
       agg.body.disablePreStep = true;
 
-      this.stones.push({ index: i, diameter, height, mesh, agg, state: 'stacked' });
+      this.stones.push({ index: i, diameter, height, mesh, marker, agg, state: 'stacked' });
     }
 
     // Bright rubber Lagori ball
@@ -410,6 +423,7 @@ export class LagoriGame implements IGameInstance {
 
     if (closest) {
       closest.state = 'carried';
+      closest.marker.isVisible = false;
       closest.agg.body.setMotionType(PhysicsMotionType.ANIMATED);
       closest.agg.body.disablePreStep = true;
       closest.agg.body.setLinearVelocity(Vector3.Zero());
@@ -497,6 +511,10 @@ export class LagoriGame implements IGameInstance {
     this.player.setPositionAndYaw(new Vector3(0, 0, -8.9), 0);
     this.aiDefender?.setPositionAndYaw(new Vector3(0, 0, 8.5), Math.PI);
 
+    for (const s of this.stones) {
+      s.state = 'stacked';
+      s.marker.isVisible = false;
+    }
     this.syncStackedStones(true);
     this.cameraManager?.snapBehind(this.player.getPosition(), 0);
     this.attachBallToPlayer();
@@ -512,6 +530,7 @@ export class LagoriGame implements IGameInstance {
       s.mesh.position.set(0, y, 0);
       s.mesh.rotationQuaternion = null;
       s.mesh.rotation.set(0, 0, 0);
+      s.marker.isVisible = false;
       yCursor += s.height + 0.004;
 
       if (kinematicLock) {
@@ -528,31 +547,42 @@ export class LagoriGame implements IGameInstance {
 
     this.towerAwakened = true;
     this.ballInFlight = false;
-    const strength = Math.max(4.5, Math.min(14, impactSpeed * 0.55));
+    // Realistic velocity-based scatter so all 7 stones fan out 2.5m–8m onto the field (never off-map)
+    const baseSpeed = Math.max(2.6, Math.min(5.2, impactSpeed * 0.2));
 
-    for (const s of this.stones) {
-      if (s.state !== 'stacked') continue;
+    this.stones.forEach((s, idx) => {
+      if (s.state !== 'stacked') return;
       s.state = 'scattered';
       s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
       s.agg.body.disablePreStep = false;
 
-      const offset = s.mesh.position.clone().subtract(impactPos);
-      offset.y = 0;
-      if (offset.lengthSquared() < 0.02) {
-        offset.set((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4);
-      }
-      offset.normalize();
-      const impulse = offset
-        .scale(strength * (0.75 + Math.random() * 0.55))
-        .add(new Vector3(0, strength * (0.28 + Math.random() * 0.22), 0));
-      s.agg.body.applyImpulse(impulse, s.mesh.position);
-    }
+      // Fan the 7 stones cleanly around the pad with a slight bias away from the impact side
+      const awayAngle = Math.atan2(-impactPos.x, -impactPos.z);
+      const fanAngle = awayAngle + (idx / 7) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const outSpeed = baseSpeed * (0.65 + (idx % 3) * 0.22 + Math.random() * 0.25);
+      const upSpeed = 1.6 + Math.random() * 1.4 + idx * 0.12;
+
+      const vel = new Vector3(
+        Math.sin(fanAngle) * outSpeed,
+        upSpeed,
+        Math.cos(fanAngle) * outSpeed
+      );
+      s.agg.body.setLinearVelocity(vel);
+      s.agg.body.setAngularVelocity(
+        new Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 8)
+      );
+      s.marker.isVisible = true;
+    });
 
     this.phase = 'rebuild';
     this.stonesRestacked = 0;
     this.parkBallNearDefender();
     this.audioManager.playStoneCrash();
-    this.showBanner('TOWER SHATTERED!', 'Collect all 7 stones (E) and rebuild on the glowing pad!', 2.4);
+    this.showBanner(
+      'TOWER SHATTERED!',
+      'Run over glowing stones (or press E / PICK UP) and stack all 7 on the center pad!',
+      2.6
+    );
     this.emitHUD();
   }
 
@@ -652,6 +682,40 @@ export class LagoriGame implements IGameInstance {
       if (this.carriedStoneIndex !== null) {
         const s = this.stones[this.carriedStoneIndex];
         s.mesh.position.set(pPos.x, pPos.y + 1.18, pPos.z);
+        s.marker.isVisible = false;
+
+        // Auto-stack when running directly onto the glowing center pad
+        if (Math.hypot(pPos.x, pPos.z) <= 1.65) {
+          this.handleInteractStone();
+        }
+      } else {
+        // Auto-pickup when running right over a scattered stone
+        for (const s of this.stones) {
+          if (s.state !== 'scattered') continue;
+          if (Math.hypot(pPos.x - s.mesh.position.x, pPos.z - s.mesh.position.z) <= 1.45) {
+            this.handleInteractStone();
+            break;
+          }
+        }
+      }
+
+      // Clamp scattered stones to playable field & keep glowing pickup rings visible underneath them
+      for (const s of this.stones) {
+        if (s.state !== 'scattered') {
+          s.marker.isVisible = false;
+          continue;
+        }
+        const pos = s.mesh.position;
+        if (Math.abs(pos.x) > 13.5 || Math.abs(pos.z) > 13.5 || pos.y < -0.2) {
+          const cx = Math.max(-12, Math.min(12, pos.x));
+          const cz = Math.max(-12, Math.min(12, pos.z));
+          s.agg.body.disablePreStep = false;
+          s.mesh.position.set(cx, s.height / 2 + 0.05, cz);
+          s.agg.body.setLinearVelocity(Vector3.Zero());
+          s.agg.body.setAngularVelocity(Vector3.Zero());
+        }
+        s.marker.isVisible = true;
+        s.marker.position.set(s.mesh.position.x, 0.05, s.mesh.position.z);
       }
 
       // AI opposing defender chases & throws the rubber ball to tag the player!
@@ -660,6 +724,13 @@ export class LagoriGame implements IGameInstance {
       }
     } else {
       this.stackPadGlow.isVisible = false;
+      for (const s of this.stones) s.marker.isVisible = false;
+    }
+
+    // Smoothly swing camera behind the player's back while running
+    if (Math.hypot(move.x, move.z) > 0.12 && !this.isCharging) {
+      const followRate = this.phase === 'rebuild' ? 3.2 : 1.4;
+      this.cameraManager.followPlayerYaw(dt, this.player.getYaw(), followRate);
     }
 
     const cameraInterest = this.phase === 'throw' ? this.towerCenter : null;

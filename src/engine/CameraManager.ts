@@ -30,6 +30,7 @@ export class CameraManager {
 
   private colliderMeshes: AbstractMesh[] = [];
   private targetHeightOffset = 1.55;
+  private manualOrbitCooldown = 0;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -108,6 +109,7 @@ export class CameraManager {
       this.minBeta,
       Math.min(this.maxBeta, this.targetBeta - dy * scale)
     );
+    this.manualOrbitCooldown = 1.4;
   }
 
   public zoomBy(step: number): void {
@@ -139,6 +141,15 @@ export class CameraManager {
     this.targetAlpha = -yaw - Math.PI / 2;
   }
 
+  /** Smoothly swing camera behind the character's back while running (respects manual orbit). */
+  public followPlayerYaw(dt: number, yaw: number, strength = 2.8): void {
+    if (this.manualOrbitCooldown > 0) return;
+    const desiredAlpha = -yaw - Math.PI / 2;
+    let diff = ((desiredAlpha - this.targetAlpha + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    this.targetAlpha += diff * Math.min(1, dt * strength);
+  }
+
   /** Instantly place the rig behind the player (e.g. on spawn / reset). */
   public snapBehind(playerPos: Vector3, yaw: number): void {
     this.alignBehindYaw(yaw);
@@ -161,6 +172,9 @@ export class CameraManager {
     interestPoint?: Vector3 | null,
     interestWeight = 0.38
   ): void {
+    if (this.manualOrbitCooldown > 0) {
+      this.manualOrbitCooldown = Math.max(0, this.manualOrbitCooldown - dt);
+    }
     const lerpFactor = Math.min(1, dt * 8.5);
 
     if (this.mode === 'shot-follow') {

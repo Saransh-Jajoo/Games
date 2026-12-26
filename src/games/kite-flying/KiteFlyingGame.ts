@@ -114,6 +114,7 @@ export class KiteFlyingGame implements IGameInstance {
     );
 
     this.cameraManager = new CameraManager(this.sceneManager.scene);
+    this.cameraManager.applyGameProfile('kite-flying');
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
     this.cameraManager.alignBehindYaw(0);
 
@@ -426,9 +427,11 @@ export class KiteFlyingGame implements IGameInstance {
       ak.node.rotation.z = Math.sin(this.elapsed * 1.4 + ak.phase) * 0.25;
     }
 
-    // Camera smoothly frames both the rooftop flyer and the soaring kite
-    const midLook = Vector3.Lerp(new Vector3(0, 2.2, 2), kPos, 0.55);
-    this.cameraManager.update(dt, midLook, kPos, false);
+    const flyerPos = this.player.getPosition();
+    const kiteLook = kPos.clone();
+    kiteLook.y = Math.max(kiteLook.y, flyerPos.y + 2.5);
+    this.player.facePoint(kiteLook);
+    this.cameraManager.update(dt, flyerPos, kiteLook, this.isPulling);
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.05) {

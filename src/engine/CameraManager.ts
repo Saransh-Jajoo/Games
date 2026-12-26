@@ -8,6 +8,9 @@ import {
 
 export type CameraMode = 'follow' | 'swing' | 'shot-follow';
 
+/** Per-game third-person defaults so POV feels consistent across KhelLok titles. */
+export type CameraGameProfile = 'gilli-danda' | 'kancha' | 'lagori' | 'kite-flying';
+
 export class CameraManager {
   public readonly camera: ArcRotateCamera;
   private scene: Scene;
@@ -26,6 +29,7 @@ export class CameraManager {
   private readonly maxBeta = 1.48;
 
   private colliderMeshes: AbstractMesh[] = [];
+  private targetHeightOffset = 1.55;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -52,6 +56,33 @@ export class CameraManager {
 
   public setSensitivity(sensitivity: number): void {
     this.sensitivity = sensitivity;
+  }
+
+  public applyGameProfile(profile: CameraGameProfile): void {
+    switch (profile) {
+      case 'gilli-danda':
+        this.desiredRadius = 7.2;
+        this.targetBeta = 1.22;
+        this.targetHeightOffset = 1.55;
+        break;
+      case 'kancha':
+        this.desiredRadius = 6.35;
+        this.targetBeta = 1.05;
+        this.targetHeightOffset = 1.42;
+        break;
+      case 'lagori':
+        this.desiredRadius = 8.4;
+        this.targetBeta = 1.12;
+        this.targetHeightOffset = 1.52;
+        break;
+      case 'kite-flying':
+        this.desiredRadius = 10.8;
+        this.targetBeta = 0.98;
+        this.targetHeightOffset = 1.65;
+        break;
+    }
+    this.camera.radius = this.desiredRadius;
+    this.camera.beta = this.targetBeta;
   }
 
   public setMode(mode: CameraMode): void {
@@ -131,7 +162,11 @@ export class CameraManager {
     }
 
     // Standard third-person follow or swing-charge framing
-    const desiredTarget = new Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
+    const desiredTarget = new Vector3(
+      playerPos.x,
+      playerPos.y + this.targetHeightOffset,
+      playerPos.z
+    );
 
     let effectiveRadius = this.desiredRadius;
     let effectiveBeta = this.targetBeta;

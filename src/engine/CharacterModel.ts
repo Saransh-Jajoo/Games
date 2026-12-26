@@ -311,6 +311,15 @@ export class CharacterModel {
     this.root.rotation.y = this.yaw;
   }
 
+  public facePoint(point: Vector3): void {
+    const dx = point.x - this.position.x;
+    const dz = point.z - this.position.z;
+    if (Math.hypot(dx, dz) > 0.06) {
+      this.yaw = Math.atan2(dx, dz);
+      this.root.rotation.y = this.yaw;
+    }
+  }
+
   public setRemoteState(x: number, y: number, z: number, yaw: number, animState: string): void {
     this.targetPos = new Vector3(x, y, z);
     this.targetYaw = yaw;

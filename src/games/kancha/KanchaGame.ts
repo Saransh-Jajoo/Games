@@ -133,8 +133,9 @@ export class KanchaGame implements IGameInstance {
     this.playerChar.setPositionAndYaw(new Vector3(-1.35, 0, -4.15), 0.35);
 
     this.cameraManager = new CameraManager(this.sceneManager.scene);
+    this.cameraManager.applyGameProfile('kancha');
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
-    this.cameraManager.alignBehindYaw(0);
+    this.cameraManager.alignBehindYaw(this.playerChar.getYaw());
 
     this.inputManager = new InputManager(this.options.canvas, {
       onLift: () => this.cycleTargetMarble(),
@@ -454,11 +455,17 @@ export class KanchaGame implements IGameInstance {
     }
 
     const move = this.inputManager.getMoveVector();
+    const camFwd = this.cameraManager.getForwardXZ();
+    const camRight = this.cameraManager.getRightXZ();
+    const aimDir = new Vector3(Math.sin(this.aimAngle), 0, Math.cos(this.aimAngle));
+
     if (this.phase === 'aiming') {
       this.aimAngle = Math.max(-0.95, Math.min(0.95, this.aimAngle + move.x * dt * 1.15));
       if (this.isCharging) {
         this.shotPower = Math.min(1.0, this.shotPower + dt * 0.95);
       }
+      const playerPos = this.playerChar.getPosition();
+      this.playerChar.facePoint(playerPos.add(aimDir.scale(3.5)));
     }
 
     // Update aim line & called target indicator
@@ -510,11 +517,26 @@ export class KanchaGame implements IGameInstance {
       }
     }
 
-    const focusPos =
+    const playerFocus = this.playerChar.getPosition();
+    const ringFocus = new Vector3(0, 0.25, 0.8);
+    const focusPos = this.phase === 'rolling' ? this.strikerMesh.position.clone() : playerFocus;
+    const lookPos =
       this.phase === 'rolling'
-        ? this.strikerMesh.position.clone()
-        : new Vector3(0, 0.4, -1.2);
-    this.cameraManager.update(dt, focusPos, this.strikerMesh.position, this.isCharging);
+        ? this.strikerMesh.position
+        : ringFocus.add(aimDir.scale(0.6));
+    this.cameraManager.update(dt, focusPos, lookPos, this.isCharging);
+
+    if (this.phase === 'aiming' && (move.x !== 0 || move.z !== 0)) {
+      this.playerChar.moveLocal(
+        dt,
+        move.x,
+        move.z,
+        move.isRunning,
+        camFwd,
+        camRight,
+        { minX: -12, maxX: 12, minZ: -12, maxZ: 12 }
+      );
+    }
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.05) {

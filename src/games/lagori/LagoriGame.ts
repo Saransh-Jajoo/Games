@@ -100,7 +100,12 @@ export class LagoriGame implements IGameInstance {
   private matchReported = false;
   private disposed = false;
 
+  private towerAwakened = false;
+  private ballInFlight = false;
+  private scatterCheckDelay = 0;
+
   private readonly bounds = { minX: -18, maxX: 18, minZ: -18, maxZ: 18 };
+  private readonly towerCenter = new Vector3(0, 0.4, 0);
 
   constructor(options: LagoriGameOptions) {
     this.options = options;
@@ -155,8 +160,10 @@ export class LagoriGame implements IGameInstance {
     }
 
     this.cameraManager = new CameraManager(this.sceneManager.scene);
+    this.cameraManager.applyGameProfile('lagori');
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
     this.cameraManager.alignBehindYaw(0);
+    this.syncStackedStones(true);
 
     this.inputManager = new InputManager(this.options.canvas, {
       onLift: () => this.player.triggerJump(),
@@ -272,13 +279,15 @@ export class LagoriGame implements IGameInstance {
       mesh.material = createStylizedPBR(scene, `stoneMat_${i}`, stoneColors[i], 0.88);
       this.shadowGenerator?.addShadowCaster(mesh, true);
 
-      const agg = this.physicsManager.createBody(mesh, PhysicsShapeType.CYLINDER, {
-        mass: 0.45 - i * 0.04,
-        friction: 0.82,
-        restitution: 0.22,
-        linearDamping: 0.25,
-        angularDamping: 0.4,
+      const agg = this.physicsManager.createBody(mesh, PhysicsShapeType.BOX, {
+        mass: 0.52 - i * 0.035,
+        friction: 0.78,
+        restitution: 0.18,
+        linearDamping: 0.22,
+        angularDamping: 0.35,
+        motionType: PhysicsMotionType.ANIMATED,
       });
+      agg.body.disablePreStep = true;
 
       this.stones.push({ index: i, diameter, height, mesh, agg, state: 'stacked' });
     }
@@ -318,6 +327,8 @@ export class LagoriGame implements IGameInstance {
     this.ballMesh.position.copyFrom(launchPos);
     this.ballAgg.body.setLinearVelocity(throwDir.scale(speed));
     this.ballAgg.body.setAngularVelocity(new Vector3(6, 2, -4));
+    this.ballInFlight = true;
+    this.scatterCheckDelay = 0.12;
 
     this.player.triggerThrow();
     this.audioManager.playSwingWhoosh(power);
@@ -336,6 +347,7 @@ export class LagoriGame implements IGameInstance {
         stone.state = 'stacked';
         const stackY = this.stonesRestacked * 0.115 + 0.06;
         stone.agg.body.setMotionType(PhysicsMotionType.ANIMATED);
+        stone.agg.body.disablePreStep = true;
         stone.mesh.position.set(0, stackY, 0);
         stone.mesh.rotationQuaternion = null;
         stone.mesh.rotation.set(0, 0, 0);
@@ -373,6 +385,9 @@ export class LagoriGame implements IGameInstance {
     if (closest) {
       closest.state = 'carried';
       closest.agg.body.setMotionType(PhysicsMotionType.ANIMATED);
+      closest.agg.body.disablePreStep = true;
+      closest.agg.body.setLinearVelocity(Vector3.Zero());
+      closest.agg.body.setAngularVelocity(Vector3.Zero());
       this.carriedStoneIndex = closest.index;
       this.player.triggerInteract();
       this.audioManager.playUIClick();
@@ -450,25 +465,70 @@ export class LagoriGame implements IGameInstance {
     this.matchReported = false;
     this.aiBallInFlight = false;
     this.aiThrowCooldown = 2.4;
+    this.towerAwakened = false;
+    this.ballInFlight = false;
+    this.scatterCheckDelay = 0;
 
     this.player.setPositionAndYaw(new Vector3(0, 0, -9.2), 0);
     this.aiDefender?.setPositionAndYaw(new Vector3(0, 0, 8.5), Math.PI);
 
-    let yCursor = 0;
-    for (const s of this.stones) {
-      s.state = 'stacked';
-      s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
-      s.agg.body.disablePreStep = false;
-      s.mesh.position.set(0, yCursor + s.height / 2 + 0.005, 0);
-      yCursor += s.height + 0.004;
-      s.agg.body.setLinearVelocity(Vector3.Zero());
-      s.agg.body.setAngularVelocity(Vector3.Zero());
-    }
+    this.syncStackedStones(true);
 
     this.ballAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
     this.ballMesh.position.set(0.45, 1.1, -8.8);
     this.showBanner('LAGORI — 7 STONES', 'Hold & release Left Click to break the stack!', 2.0);
     this.emitHUD();
+  }
+
+  private syncStackedStones(kinematicLock: boolean): void {
+    let yCursor = 0;
+    for (const s of this.stones) {
+      s.state = 'stacked';
+      const y = yCursor + s.height / 2 + 0.005;
+      s.mesh.position.set(0, y, 0);
+      s.mesh.rotationQuaternion = null;
+      s.mesh.rotation.set(0, 0, 0);
+      yCursor += s.height + 0.004;
+
+      if (kinematicLock) {
+        s.agg.body.setMotionType(PhysicsMotionType.ANIMATED);
+        s.agg.body.disablePreStep = true;
+        s.agg.body.setLinearVelocity(Vector3.Zero());
+        s.agg.body.setAngularVelocity(Vector3.Zero());
+      }
+    }
+  }
+
+  private wakeStoneTower(): void {
+    if (this.towerAwakened) return;
+    this.towerAwakened = true;
+    for (const s of this.stones) {
+      if (s.state !== 'stacked') continue;
+      s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
+      s.agg.body.disablePreStep = false;
+    }
+  }
+
+  private tryWakeTowerFromBall(): void {
+    if (this.towerAwakened || !this.ballInFlight) return;
+    const bPos = this.ballMesh.position;
+    const flatDist = Math.hypot(bPos.x, bPos.z);
+    const vel = Vector3.Zero();
+    this.ballAgg.body.getLinearVelocityToRef(vel);
+    const speed = vel.length();
+    if (flatDist < 2.65 || (flatDist < 4.2 && speed > 6.5)) {
+      this.wakeStoneTower();
+    }
+  }
+
+  private parkBallNearDefender(): void {
+    const defender = this.aiDefender?.getPosition() ?? new Vector3(0, 0, 8.5);
+    this.ballAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
+    this.ballAgg.body.disablePreStep = true;
+    this.ballAgg.body.setLinearVelocity(Vector3.Zero());
+    this.ballAgg.body.setAngularVelocity(Vector3.Zero());
+    this.ballMesh.position.set(defender.x + 0.35, 1.05, defender.z);
+    this.aiBallInFlight = false;
   }
 
   private showBanner(title: string, sub: string, duration: number): void {
@@ -499,21 +559,39 @@ export class LagoriGame implements IGameInstance {
     if (this.phase === 'throw') {
       if (this.isCharging) {
         this.throwPower = Math.min(1.0, this.throwPower + dt * 1.1);
+        const aimPoint = pPos.add(camFwd.scale(6));
+        this.player.facePoint(aimPoint);
       }
 
-      // Check if Havok stone tower was scattered by the thrown ball!
-      const scatteredCount = countScatteredStones(
-        this.stones.map((s) => ({ x: s.mesh.position.x, y: s.mesh.position.y, z: s.mesh.position.z }))
-      );
-      if (scatteredCount >= 2) {
-        this.phase = 'rebuild';
-        this.stonesRestacked = 0;
-        for (const s of this.stones) {
-          s.state = 'scattered';
+      if (!this.towerAwakened) {
+        this.syncStackedStones(true);
+      }
+
+      if (this.ballInFlight) {
+        this.tryWakeTowerFromBall();
+        if (this.scatterCheckDelay > 0) {
+          this.scatterCheckDelay -= dt;
         }
-        this.audioManager.playStoneCrash();
-        this.showBanner('TOWER SHATTERED!', 'Collect all 7 stones (E) and rebuild on the glowing pad!', 2.4);
-        this.emitHUD();
+      }
+
+      if (this.towerAwakened && this.scatterCheckDelay <= 0) {
+        const scatteredCount = countScatteredStones(
+          this.stones.map((s) => ({ x: s.mesh.position.x, y: s.mesh.position.y, z: s.mesh.position.z }))
+        );
+        if (scatteredCount >= 2) {
+          this.phase = 'rebuild';
+          this.stonesRestacked = 0;
+          this.ballInFlight = false;
+          for (const s of this.stones) {
+            s.state = 'scattered';
+            s.agg.body.setMotionType(PhysicsMotionType.DYNAMIC);
+            s.agg.body.disablePreStep = false;
+          }
+          this.parkBallNearDefender();
+          this.audioManager.playStoneCrash();
+          this.showBanner('TOWER SHATTERED!', 'Collect all 7 stones (E) and rebuild on the glowing pad!', 2.4);
+          this.emitHUD();
+        }
       }
     } else if (this.phase === 'rebuild') {
       this.timeRemaining = Math.max(0, this.timeRemaining - dt);
@@ -537,7 +615,13 @@ export class LagoriGame implements IGameInstance {
       this.stackPadGlow.isVisible = false;
     }
 
-    this.cameraManager.update(dt, pPos, this.ballMesh.position, this.isCharging);
+    const cameraLook =
+      this.phase === 'throw'
+        ? this.towerCenter
+        : this.carriedStoneIndex !== null
+        ? new Vector3(0, 0.35, 0)
+        : this.ballMesh.position;
+    this.cameraManager.update(dt, pPos, cameraLook, this.isCharging);
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.05) {

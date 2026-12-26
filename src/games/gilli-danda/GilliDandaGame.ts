@@ -118,6 +118,7 @@ export class GilliDandaGame implements IGameInstance {
     );
 
     this.cameraManager = new CameraManager(this.sceneManager.scene);
+    this.cameraManager.applyGameProfile('gilli-danda');
     this.cameraManager.setColliderMeshes(this.environment.cameraColliders);
     this.cameraManager.setSensitivity(this.settings.cameraSensitivity);
 
